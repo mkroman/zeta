@@ -6207,10 +6207,10 @@ earth {
 }
 
 moon {
-    ?? Average earth-moon distance.
     mass                const moon_mass         moonearthmassratio mass of earth
     radius              const moon_radius       1737.1 km
     volume              const moon_volume       2.1958e10 km^3
+    ?? Average earth-moon distance.
     distance            const moon_dist         3.844e8 m
     gravity             const moon_gravity      1.62 m/s^2
     luminance           const moon_luminance    2500 cd/m^2
