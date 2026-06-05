@@ -2,7 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use indexmap::IndexSet;
 use num_rational::BigRational as NumRat;
 use num_traits::{sign::Signed, One, ToPrimitive, Zero};
 use serde_derive::{Deserialize, Serialize};
@@ -99,6 +98,25 @@ impl BigRat {
         None
     }
 
+    // Every decimal sequence for a rational number will eventually repeat,
+    // even if the repeating part is [0].
+    // Calculate how many digits come before it repeats.
+    // Can fail if the prefix is longer than `limit` digits.
+    fn num_non_repeating_digits(&self, base: u8, limit: u32) -> Option<u32> {
+        let mut qp = self.denom().clone();
+        let one = BigInt::one();
+        let ten = BigInt::from(base as u64);
+        // Can find longer prefixes than limit if the GCD is ever larger than the base.
+        for i in 0u32..=limit {
+            let g = BigInt::gcd(&qp, &ten);
+            if g == one {
+                return Some(i);
+            }
+            qp = &qp / &g;
+        }
+        None
+    }
+
     fn to_digits_impl(&self, base: u8, digits: Digits) -> (bool, String) {
         let sign = *self < BigRat::zero();
         let rational = self.abs();
@@ -118,7 +136,15 @@ impl BigRat {
         let mut only_zeros = true;
         let mut zeros = 0;
         let mut placed_decimal = false;
-        let mut seen_remainders = IndexSet::new();
+        let mut period_start_remainder = None;
+        let mut skip_bail_check = false;
+        let check_at_least = match digits {
+            Digits::Default | Digits::Scientific | Digits::Engineering => 6,
+            Digits::FullInt | Digits::Fraction => 1000,
+            Digits::Digits(n) => n as u32,
+        };
+        let num_non_repeating = self.num_non_repeating_digits(base, check_at_least);
+
         loop {
             let exact = cursor == zero;
             let placed_ints = n >= intdigits;
@@ -135,25 +161,23 @@ impl BigRat {
             //    as the number is getting too long.
             let after_radix = n as i32 - zeros as i32;
             let max_radix = std::cmp::max(intdigits as i32, ndigits);
-            let bail = (exact && placed_ints) || after_radix > max_radix;
 
-            // Before bailing, first check if adding a few
-            // extra digits would yield a recurring decimal.
-            if bail && !exact {
-                if let Some((digits, period)) = cursor.is_recurring(base, 4) {
-                    buf.push('[');
-                    for n in 1..=period {
-                        let digit = digits / (base as i64).pow(period - n) % base as i64;
-                        buf.push(std::char::from_digit(digit as u32, base as u32).unwrap());
+            if !skip_bail_check {
+                let bail = (exact && placed_ints) || after_radix > max_radix;
+
+                // Before bailing, first check if adding a few
+                // extra digits would yield a recurring decimal.
+                if bail && !exact && num_non_repeating.is_some() {
+                    if cursor.is_recurring(base, 8).is_some() {
+                        skip_bail_check = true;
                     }
-                    buf.push_str("]...");
-                    return (true, buf);
+                }
+
+                if bail && !skip_bail_check {
+                    return (exact, buf);
                 }
             }
 
-            if bail {
-                return (exact, buf);
-            }
             if n == intdigits {
                 buf.push('.');
                 placed_decimal = true;
@@ -161,29 +185,21 @@ impl BigRat {
 
             // Handle recurring decimals
             if placed_decimal {
-                // This catches really long period ones like 1/3937.
-                if let (index, false) = seen_remainders.insert_full(cursor.clone()) {
-                    // If the remainder is the same as a previous one, then it's recurring.
-                    let period = n - intdigits - index as u32;
-                    buf.insert(buf.len() - period as usize, '[');
-                    if period > 10 {
-                        buf.push_str(", period ");
-                        buf.push_str(&period.to_string());
+                if let Some(num_non_repeating) = num_non_repeating {
+                    if Some(&cursor) == period_start_remainder.as_ref() {
+                        // If the remainder is the same as it was after the end
+                        // of the non-repeating digits, then this is where it repeats.
+                        let period = n - num_non_repeating - intdigits;
+                        buf.insert(buf.len() - period as usize, '[');
+                        if period > 10 {
+                            buf.push_str(", period ");
+                            buf.push_str(&period.to_string());
+                        }
+                        buf.push_str("]...");
+                        return (true, buf);
+                    } else if n == intdigits + num_non_repeating {
+                        period_start_remainder = Some(cursor.clone());
                     }
-                    buf.push_str("]...");
-                    return (true, buf);
-                }
-
-                // This catches really short period ones that would be
-                // missed from bailing early.
-                if let Some((digits, period)) = cursor.is_recurring(base, 10) {
-                    buf.push('[');
-                    for n in 1..=period {
-                        let digit = digits / (base as i64).pow(period - n) % base as i64;
-                        buf.push(std::char::from_digit(digit as u32, base as u32).unwrap());
-                    }
-                    buf.push_str("]...");
-                    return (true, buf);
                 }
             }
 
@@ -411,5 +427,36 @@ mod tests {
             (&-&BigRat::one() / &googol_minus).to_scientific(10, Digits::Default),
             (false, "-1.000000e-100".to_owned())
         );
+    }
+
+    #[test]
+    fn test_non_repeating() {
+        let cases = [
+            // (base, num, den, expected digits)
+            (10, 1, 3, 0),     // 0.[3]
+            (10, 1, 7, 0),     // 0.[142857]
+            (10, 1, -3, 0),    // -0.[3]
+            (10, 1000, 3, 0),  // 333.[3]
+            (10, -1000, 3, 0), // -333.[3]
+            (10, 1, 30, 1),    // 0.0[3]
+            (10, 1, 8, 3),     // 0.125[0]
+            (10, 1, 700, 2),   // 0.00[142857]
+            (10, 1, 3937, 0),  // 0.[period 210]
+            (2, -1000, 3, 0),  // -101001101.[01]
+        ];
+        for (base, num, den, expected) in cases {
+            let ratio = BigRat::small_ratio(num, den);
+            assert_eq!(ratio.num_non_repeating_digits(base, 100), Some(expected));
+        }
+    }
+
+    #[test]
+    fn test_long_prefix_short_period() {
+        // num_non_repeating_digits() will return a large value for this
+        let den = &BigInt::pow(&BigInt::from(2), 90) * &BigInt::from(7);
+        let val = BigRat::ratio(&BigInt::one(), &den);
+        let (exact, s) = val.to_string(10, Digits::FullInt);
+        assert!(exact);
+        assert_eq!(s, "0.000000000000000000000000000115399080992330869820230007264224728455051912793091365269252232[142857]...");
     }
 }

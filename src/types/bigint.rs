@@ -8,7 +8,7 @@ use std::cmp::Ord;
 use std::fmt;
 use std::ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, MulAssign, Rem, Sub};
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
+#[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub struct BigInt {
     inner: NumInt,
 }
@@ -46,9 +46,7 @@ impl BigInt {
     }
 
     pub fn pow(&self, exponent: u32) -> BigInt {
-        BigInt {
-            inner: self.inner.pow(exponent),
-        }
+        self.inner.pow(exponent).into()
     }
 
     pub fn size_in_base(&self, base: u8) -> usize {
@@ -74,9 +72,7 @@ impl BigInt {
     }
 
     pub fn abs(&self) -> BigInt {
-        BigInt {
-            inner: self.inner.abs(),
-        }
+        self.inner.abs().into()
     }
 
     pub fn factorial(n: u32) -> BigInt {
@@ -88,6 +84,10 @@ impl BigInt {
             value *= i;
         }
         value
+    }
+
+    pub fn gcd(a: &BigInt, b: &BigInt) -> BigInt {
+        num_integer::Integer::gcd(&a.inner, &b.inner).into()
     }
 }
 
@@ -111,17 +111,13 @@ impl From<NumInt> for BigInt {
 
 impl From<u64> for BigInt {
     fn from(value: u64) -> BigInt {
-        BigInt {
-            inner: NumInt::from(value),
-        }
+        NumInt::from(value).into()
     }
 }
 
 impl From<i64> for BigInt {
     fn from(value: i64) -> BigInt {
-        BigInt {
-            inner: NumInt::from(value),
-        }
+        NumInt::from(value).into()
     }
 }
 
@@ -135,9 +131,7 @@ impl<'a> Add for &'a BigInt {
     type Output = BigInt;
 
     fn add(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner + &rhs.inner,
-        }
+        (&self.inner + &rhs.inner).into()
     }
 }
 
@@ -145,9 +139,7 @@ impl<'a> Sub for &'a BigInt {
     type Output = BigInt;
 
     fn sub(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner - &rhs.inner,
-        }
+        (&self.inner - &rhs.inner).into()
     }
 }
 
@@ -155,9 +147,7 @@ impl<'a> Mul for &'a BigInt {
     type Output = BigInt;
 
     fn mul(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner * &rhs.inner,
-        }
+        (&self.inner * &rhs.inner).into()
     }
 }
 
@@ -171,9 +161,7 @@ impl<'a> Div for &'a BigInt {
     type Output = BigInt;
 
     fn div(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner / &rhs.inner,
-        }
+        (&self.inner / &rhs.inner).into()
     }
 }
 
@@ -181,9 +169,7 @@ impl<'a> Rem for &'a BigInt {
     type Output = BigInt;
 
     fn rem(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner % &rhs.inner,
-        }
+        (&self.inner % &rhs.inner).into()
     }
 }
 
@@ -191,9 +177,7 @@ impl<'a> BitAnd for &'a BigInt {
     type Output = BigInt;
 
     fn bitand(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner & &rhs.inner,
-        }
+        (&self.inner & &rhs.inner).into()
     }
 }
 
@@ -201,9 +185,7 @@ impl<'a> BitOr for &'a BigInt {
     type Output = BigInt;
 
     fn bitor(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner | &rhs.inner,
-        }
+        (&self.inner | &rhs.inner).into()
     }
 }
 
@@ -211,9 +193,7 @@ impl<'a> BitXor for &'a BigInt {
     type Output = BigInt;
 
     fn bitxor(self, rhs: &'a BigInt) -> BigInt {
-        BigInt {
-            inner: &self.inner ^ &rhs.inner,
-        }
+        (&self.inner ^ &rhs.inner).into()
     }
 }
 

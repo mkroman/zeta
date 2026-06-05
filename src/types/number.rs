@@ -256,14 +256,10 @@ impl Number {
     pub fn prettify(&self, context: &Context) -> Number {
         let unit = self.pretty_unit(context);
         if let Some(orig) = unit.as_single() {
-            use std::collections::HashSet;
             let prefixes = [
                 "milli", "micro", "nano", "pico", "femto", "atto", "zepto", "yocto", "kilo",
                 "mega", "giga", "tera", "peta", "exa", "zetta", "yotta",
-            ]
-            .iter()
-            .cloned()
-            .collect::<HashSet<&'static str>>();
+            ];
             let (val, orig) = if *orig.0.id == "kg" || *orig.0.id == "kilogram" {
                 // kg special case
                 let mul = Numeric::from(1000).pow(orig.1 as i32);
@@ -278,7 +274,7 @@ impl Number {
                 (self.value.clone(), (orig.0.clone(), orig.1))
             };
             for &(ref p, ref v) in &context.registry.prefixes {
-                if !prefixes.contains(&**p) {
+                if !prefixes.contains(&&p[..]) {
                     continue;
                 }
                 let abs = val.abs();

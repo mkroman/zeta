@@ -383,6 +383,10 @@ mod tests {
             (true, "0.[000111]...".to_owned())
         );
         assert_eq!(
+            Numeric::from_frac(1000, 3).to_string(2, Digits::Default),
+            (true, "101001101.[01]...".to_owned())
+        );
+        assert_eq!(
             Numeric::from_frac(-1000, 3).to_string(2, Digits::Default),
             (true, "-101001101.[01]...".to_owned())
         );

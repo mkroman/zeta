@@ -17,13 +17,13 @@ serde_json = ["dep:serde_json"]
 [dependencies]
 num-bigint = { version = "0.4", features = ["serde"] }
 num-rational = { version = "0.4", features = ["serde"] }
+num-integer = "0.1"
 num-traits = "0.2"
 jiff = "0.2.15"
 strsim = "0.10.0"
 serde = { version = "1", features = ["rc"], default-features = false }
 serde_json = { version = "1", optional = true }
 serde_derive = "1"
-indexmap = "2"
 
 [dev-dependencies]
 serde_json = { version = "1", default-features = false }
