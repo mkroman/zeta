@@ -70,8 +70,8 @@ fn test_conversions() {
         "<unit>now<plain> -> <number>+4:00"
     );
     assert_eq!(
-        reformat(r#"now to "US/Pacific""#),
-        "<unit>now<plain> -> <time_zone>[US/Pacific]"
+        reformat(r#"now to "America/Los_Angeles""#),
+        "<unit>now<plain> -> <time_zone>[America/Los_Angeles]"
     );
     assert_eq!(
         reformat(r#"now to "Etc/GMT+8""#),

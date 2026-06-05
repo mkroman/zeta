@@ -916,8 +916,8 @@ fn conversion_to_digit_errors() {
         "<1 (dimensionless) egg> to engineering is not defined",
     );
     test(
-        "now to digits \"US/Pacific\"",
-        "Conversion to digits of US/Pacific is not defined",
+        "now to digits \"America/Los_Angeles\"",
+        "Conversion to digits of America/Los_Angeles is not defined",
     );
 }
 
@@ -1045,8 +1045,8 @@ fn test_relative() {
         "2016-10-02 08:00:00 [America/New_York] (in 1 month)"
     );
     assert_eq!(
-        exec("#today+2months 08:00 am US/Pacific"),
-        "2016-10-02 08:00:00 [US/Pacific] (in 1 month)"
+        exec("#today+2months 08:00 am America/Los_Angeles"),
+        "2016-10-02 08:00:00 [America/Los_Angeles] (in 1 month)"
     );
     // today&relative hour24:min[:sec][ offset]
     assert_eq!(

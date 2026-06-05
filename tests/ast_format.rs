@@ -157,8 +157,8 @@ fn conversion_display() {
     );
     assert_eq!(Conversion::Offset(3600 * 7).to_string(), "07:00");
     assert_eq!(
-        Conversion::Timezone(TimeZone::get("US/Pacific").unwrap()).to_string(),
-        "US/Pacific"
+        Conversion::Timezone(TimeZone::get("America/Los_Angeles").unwrap()).to_string(),
+        "America/Los_Angeles"
     );
     assert_eq!(
         Conversion::Timezone(TimeZone::fixed(Offset::from_seconds(3600 * 7).unwrap())).to_string(),

@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn test_with_dates() {
-        let now = dt("2025-07-29 19:41:54[US/Pacific]");
+        let now = dt("2025-07-29 19:41:54[America/Los_Angeles]");
 
         fn s() -> Span {
             Span::new()
