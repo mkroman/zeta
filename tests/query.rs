@@ -222,6 +222,9 @@ fn test_offset_conversion() {
 fn test_time_hms() {
     test("ks", "16 minute, 40 second (time)");
     test("nanosecond", "1 nanosecond (time)");
+    // cos(0) forces the usage of floats instead of bigrats
+    test("cos(0) hour", "1 hour, 0 second (time)");
+    test("-cos(0) hour", "-1 hour, 0 second (time)");
 }
 
 #[test]

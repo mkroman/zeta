@@ -73,9 +73,10 @@ impl Numeric {
                     Numeric::Rational(rem),
                 )
             }
-            Parity::Float(left, right) => {
-                (Numeric::Float(left / right), Numeric::Float(left % right))
-            }
+            Parity::Float(left, right) => (
+                Numeric::Float((left / right).trunc()),
+                Numeric::Float(left % right),
+            ),
         }
     }
 
