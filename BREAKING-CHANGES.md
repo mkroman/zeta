@@ -1,3 +1,8 @@
+## Rink vNext
+
+- `parse_datefile` returns Result instead of printing errors
+- `gnu_units` returns Result instead of printing errors
+
 ## Rink 0.9.0
 
 Doc strings are now wrapped in a DocString type rather than being raw

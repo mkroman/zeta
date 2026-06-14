@@ -3,7 +3,11 @@ use crate::output::DocString;
 use crate::runtime::{MissingDeps, Substance};
 use crate::types::{BaseUnit, Dimensionality, Number, Numeric};
 use crate::Value;
-use std::collections::{BTreeMap, BTreeSet};
+use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
 
 #[derive(Default, Debug)]
 pub struct Registry {

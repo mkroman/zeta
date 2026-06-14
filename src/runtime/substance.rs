@@ -6,10 +6,14 @@ use super::Show;
 use crate::loader::Context;
 use crate::output::{Digits, DocString, PropertyReply, SubstanceReply};
 use crate::types::{BaseUnit, Number, Numeric};
-use std::collections::BTreeMap;
-use std::iter::once;
-use std::ops::{Add, Div, Mul};
-use std::sync::Arc;
+use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
+use alloc::format;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use core::iter::once;
+use core::ops::{Add, Div, Mul};
 
 macro_rules! try_div {
     ($x:expr, $y:expr, $context:expr) => {

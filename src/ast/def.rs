@@ -4,10 +4,14 @@
 
 use super::*;
 use crate::parsing::text_query::{parse_expr, Token, TokenIterator};
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use core::convert::TryFrom;
+use core::ops::Deref;
 use serde_derive::{Deserialize, Serialize};
-use std::convert::TryFrom;
-use std::ops::Deref;
-use std::rc::Rc;
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Hash)]
 pub enum DateMatch {
@@ -245,12 +249,6 @@ impl fmt::Display for DatePattern {
 
 impl DatePattern {
     pub fn show(pat: &[DatePattern]) -> String {
-        use std::io::Write;
-
-        let mut buf = vec![];
-        for p in pat {
-            write!(buf, "{}", p).unwrap();
-        }
-        String::from_utf8(buf).unwrap()
+        pat.iter().map(ToString::to_string).collect()
     }
 }

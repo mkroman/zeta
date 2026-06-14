@@ -1,8 +1,7 @@
-use std::rc::Rc;
-
 use rink_core::ast::{Def, DefEntry, Defs, Expr, UnaryOpExpr, UnaryOpType};
 use rink_core::loader::gnu_units::{parse, parse_expr, tokens, Token, TokenIterator};
 use rink_core::types::{BigRat, Numeric};
+use std::rc::Rc;
 
 fn do_parse_expr(s: &str) -> Expr {
     let mut iter = TokenIterator::new(s).peekable();

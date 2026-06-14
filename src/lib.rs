@@ -101,12 +101,15 @@
 //! println!("{}", out);
 //! ```
 
+#![no_std]
 // False positives, or make code harder to understand.
 #![allow(clippy::cognitive_complexity)]
 #![allow(clippy::match_like_matches_macro)]
 #![allow(clippy::from_str_radix_10)]
 #![allow(clippy::option_as_ref_deref)]
 #![allow(clippy::needless_lifetimes)]
+
+extern crate alloc;
 
 pub mod ast;
 pub mod commands;

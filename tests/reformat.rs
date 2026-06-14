@@ -1,7 +1,7 @@
+use core::cell::RefCell;
 use jiff::Zoned;
 use rink_core::output::fmt::{FmtToken, Span, TokenFmt};
 use rink_core::Context;
-use std::cell::RefCell;
 
 thread_local! {
     static CONTEXT: RefCell<Context> = {

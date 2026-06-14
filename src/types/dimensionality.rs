@@ -1,16 +1,11 @@
 use crate::algorithms::btree_merge;
 
 use super::BaseUnit;
+use alloc::collections::btree_map::{IntoIter, Iter};
+use alloc::collections::BTreeMap;
+use core::iter::FromIterator;
+use core::{fmt, ops};
 use serde_derive::{Deserialize, Serialize};
-use std::{
-    collections::{
-        btree_map::{IntoIter, Iter},
-        BTreeMap,
-    },
-    fmt,
-    iter::FromIterator,
-    ops,
-};
 
 type Map = BTreeMap<BaseUnit, i64>;
 type Dimension = (BaseUnit, i64);

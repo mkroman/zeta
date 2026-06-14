@@ -2,9 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::collections::BTreeMap;
-
 use crate::types::{BaseUnit, Dimensionality, Number, Numeric};
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 
 /// Breaks down the dimensionality of a unit into a simpler form that
 /// uses SI derived units.

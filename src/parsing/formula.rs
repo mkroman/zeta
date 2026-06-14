@@ -4,10 +4,12 @@
 
 use crate::runtime::{Properties, Property, Substance};
 use crate::types::{BaseUnit, Dimensionality, Number, Numeric};
-use std::collections::BTreeMap;
-use std::iter::Peekable;
-use std::str::{Chars, FromStr};
-use std::sync::Arc;
+use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
+use alloc::sync::Arc;
+use core::iter::Peekable;
+use core::str::{Chars, FromStr};
 
 enum Token {
     Symbol(String),

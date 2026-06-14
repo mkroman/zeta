@@ -4,10 +4,15 @@
 
 use crate::ast::*;
 use crate::types::Numeric;
-use std::collections::BTreeMap;
-use std::iter::Peekable;
-use std::rc::Rc;
-use std::str::Chars;
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::iter::Peekable;
+use core::str::Chars;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Token {
@@ -575,13 +580,14 @@ pub fn parse(iter: &mut Iter<'_>) -> (Defs, Vec<String>) {
     (Defs { defs: map }, errors)
 }
 
-pub fn parse_str(input: &str) -> Defs {
+pub fn parse_str(input: &str) -> Result<Defs, String> {
     let mut iter = TokenIterator::new(&*input).peekable();
     let (defs, errors) = parse(&mut iter);
-    for error in errors {
-        println!("{}", error);
+    if errors.is_empty() {
+        Ok(defs)
+    } else {
+        Err(errors.join("\n"))
     }
-    defs
 }
 
 pub fn tokens(iter: &mut Iter<'_>) -> Vec<Token> {

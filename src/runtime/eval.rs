@@ -2,8 +2,6 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use jiff::tz::{Offset, TimeZone};
-
 use super::{Show, SubstanceGetError, Value};
 use crate::ast::{BinOpExpr, BinOpType, Conversion, Expr, Function, Query, UnaryOpType};
 use crate::commands;
@@ -15,9 +13,15 @@ use crate::output::{
 };
 use crate::parsing::{datetime, formula};
 use crate::types::{BaseUnit, BigInt, Dimensionality, Number, Numeric};
-use std::collections::BTreeMap;
-use std::convert::TryFrom;
-use std::rc::Rc;
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::convert::TryFrom;
+use jiff::tz::{Offset, TimeZone};
 
 fn lookup_number(ctx: &Context, name: &str) -> Result<Number, QueryError> {
     match ctx.lookup(name) {
@@ -67,7 +71,7 @@ fn lookup_unit(ctx: &Context, name: &str) -> Option<Value> {
 /// Evaluates an expression to compute its value, *excluding* `->`
 /// conversions.
 pub(crate) fn eval_expr(ctx: &Context, expr: &Expr) -> Result<Value, QueryError> {
-    use std::ops::*;
+    use core::ops::*;
 
     match *expr {
         Expr::Unit { ref name } if name == "now" => Ok(Value::DateTime(ctx.now.clone())),
@@ -1204,7 +1208,7 @@ pub(crate) fn eval_query(ctx: &Context, expr: &Query) -> Result<QueryReply, Quer
                 out.push((category, &dim_name));
             }
             out.sort_by(|&(ref c1, ref n1), &(ref c2, ref n2)| {
-                use std::cmp::Ordering;
+                use core::cmp::Ordering;
                 match (c1, c2) {
                     (&None, &None) => Ordering::Equal,
                     (&Some(_), &None) => Ordering::Less,

@@ -2,16 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::borrow::Cow;
-
+use core::fmt;
 use jiff::Zoned;
-use rink_core::output::fmt::{
-    FmtToken::{self, *},
-    Span, TokenFmt,
-};
+use rink_core::output::fmt::FmtToken::{self, *};
+use rink_core::output::fmt::{Span, TokenFmt};
 use rink_core::parsing::text_query;
 use rink_core::*;
-use std::fmt;
+use std::borrow::Cow;
 
 #[derive(Clone, PartialEq, Eq)]
 pub enum FlatSpan<'a> {

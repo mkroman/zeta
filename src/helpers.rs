@@ -7,6 +7,8 @@ use crate::output::{QueryError, QueryReply};
 use crate::parsing::text_query;
 use crate::types::DateTime;
 use crate::{Context, Value};
+use alloc::borrow::ToOwned;
+use alloc::string::{String, ToString};
 
 /// The default `definitions.units` file that contains all of the base
 /// units, units, prefixes, quantities, and substances.
@@ -89,7 +91,7 @@ pub fn simple_context() -> Result<Context, String> {
 
     let mut ctx = Context::new();
     ctx.load_definitions(units)?;
-    ctx.load_date_file(dates);
+    ctx.load_date_file(dates)?;
 
     Ok(ctx)
 }

@@ -1,8 +1,9 @@
-use std::fmt;
-
-use serde_derive::Serialize;
-
 use super::fmt::{Span, TokenFmt};
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::fmt;
+use serde_derive::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(transparent)]
@@ -38,7 +39,7 @@ struct DocParser<'a> {
 impl<'a> DocParser<'a> {
     fn finish(&mut self) {
         if !self.current.is_empty() {
-            let current = std::mem::replace(&mut self.current, String::new());
+            let current = core::mem::replace(&mut self.current, String::new());
             match self.state {
                 DocState::Plain => self.tokens.push(Span::doc_string(current)),
                 DocState::Date => self.tokens.push(Span::date_time(current)),

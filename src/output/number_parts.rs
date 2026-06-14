@@ -4,8 +4,11 @@
 
 use super::fmt::{Span, TokenFmt};
 use crate::types::{Dimensionality, Number};
+use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::fmt;
 use serde_derive::{Deserialize, Serialize};
-use std::fmt;
 
 /// Several stringified properties of a number which are useful for
 /// displaying it to a user.

@@ -2,9 +2,13 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use crate::output::fmt::{Span, TokenFmt};
-
 use super::*;
+use crate::output::fmt::{Span, TokenFmt};
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::string::String;
+use alloc::vec::Vec;
+use alloc::{format, vec};
 use serde_derive::Serialize;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

@@ -3,8 +3,10 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::types::humanize::ApproxDuration;
+use alloc::format;
+use alloc::string::String;
+use core::{fmt, ops};
 use jiff::{SignedDuration, Timestamp, Zoned};
-use std::{fmt, ops};
 
 pub use jiff::tz::TimeZone;
 

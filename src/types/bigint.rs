@@ -2,11 +2,11 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use core::cmp::Ord;
+use core::fmt;
+use core::ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, MulAssign, Rem, Sub};
 use num_bigint::BigInt as NumInt;
 use num_traits::{Num, One, Signed, ToPrimitive, Zero};
-use std::cmp::Ord;
-use std::fmt;
-use std::ops::{Add, BitAnd, BitOr, BitXor, Div, Mul, MulAssign, Rem, Sub};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone)]
 pub struct BigInt {
@@ -50,7 +50,7 @@ impl BigInt {
     }
 
     pub fn size_in_base(&self, base: u8) -> usize {
-        1 + ((self.inner.bits()) as f64 * std::f64::consts::LN_2 / (base as f64).ln()).floor()
+        1 + ((self.inner.bits()) as f64 * core::f64::consts::LN_2 / (base as f64).ln()).floor()
             as usize
     }
 
@@ -200,6 +200,8 @@ impl<'a> BitXor for &'a BigInt {
 #[cfg(test)]
 mod test {
     use super::BigInt;
+    use alloc::{format, vec};
+
     #[test]
     fn test_size_in_base_10() {
         // http://oeis.org/A034887

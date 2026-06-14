@@ -2,11 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use std::fmt;
-
-use jiff::{RoundMode, Span, Unit, ZonedDifference};
-
 use crate::types::DateTime;
+use core::fmt;
+use jiff::{RoundMode, Span, Unit, ZonedDifference};
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Hash)]
 pub(crate) struct ApproxDuration {
@@ -143,9 +141,9 @@ impl fmt::Display for ApproxDuration {
 
 #[cfg(test)]
 mod tests {
-    use jiff::{Span, Unit, Zoned};
-
     use crate::types::{humanize::ApproxDuration, DateTime};
+    use alloc::format;
+    use jiff::{Span, Unit, Zoned};
 
     fn dt(input: &str) -> DateTime {
         input.parse::<Zoned>().unwrap().into()

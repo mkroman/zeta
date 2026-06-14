@@ -2,16 +2,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use num_rational::BigRational as NumRat;
-use num_traits::{sign::Signed, One, ToPrimitive, Zero};
-use serde_derive::{Deserialize, Serialize};
-use std::cmp::Ord;
-use std::fmt;
-use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
-
-use crate::output::Digits;
-
 use super::BigInt;
+use crate::output::Digits;
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::{String, ToString};
+use core::cmp::Ord;
+use core::fmt;
+use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
+use num_rational::BigRational as NumRat;
+use num_traits::sign::Signed;
+use num_traits::{One, ToPrimitive, Zero};
+use serde_derive::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Hash)]
 pub struct BigRat {
@@ -160,7 +162,7 @@ impl BigRat {
             //    have been placed, and no more digits should be added
             //    as the number is getting too long.
             let after_radix = n as i32 - zeros as i32;
-            let max_radix = std::cmp::max(intdigits as i32, ndigits);
+            let max_radix = core::cmp::max(intdigits as i32, ndigits);
 
             if !skip_bail_check {
                 let bail = (exact && placed_ints) || after_radix > max_radix;
@@ -212,7 +214,7 @@ impl BigRat {
                 zeros += 1;
             }
             if v != 0 || !only_zeros || n >= intdigits - 1 {
-                buf.push(std::char::from_digit(v as u32, base as u32).unwrap());
+                buf.push(core::char::from_digit(v as u32, base as u32).unwrap());
             }
             cursor = &cursor * &ten_rational;
             cursor = &cursor - &BigRat::ratio(&digit, &one);
@@ -369,10 +371,9 @@ impl<'a> Rem for &'a BigRat {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        output::Digits,
-        types::{BigInt, BigRat},
-    };
+    use crate::output::Digits;
+    use crate::types::{BigInt, BigRat};
+    use alloc::borrow::ToOwned;
 
     #[test]
     fn test_scientific_small() {

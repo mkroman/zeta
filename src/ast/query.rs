@@ -5,6 +5,9 @@
 use super::*;
 use crate::output::fmt::{Span, TokenFmt};
 use crate::types::TimeZone;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
 use serde_derive::Serialize;
 
 #[derive(Debug, Clone, Serialize)]

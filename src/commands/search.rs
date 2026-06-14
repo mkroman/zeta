@@ -5,6 +5,8 @@
 use crate::loader::Context;
 use crate::output::{NumberParts, SearchReply};
 use crate::types::{BaseUnit, Dimensionality};
+use alloc::borrow::ToOwned;
+use alloc::vec::Vec;
 
 pub(crate) fn search_internal<'a>(
     ctx: &'a Context,

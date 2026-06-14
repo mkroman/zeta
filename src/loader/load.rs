@@ -7,11 +7,15 @@ use crate::ast::{BinOpExpr, BinOpType, Def, DefEntry, Defs, Expr, UnaryOpExpr, U
 use crate::output::DocString;
 use crate::runtime::{MissingDeps, Properties, Property, Substance, Value};
 use crate::types::{BaseUnit, Dimensionality, Number, Numeric};
-use std::collections::{BTreeMap, BTreeSet};
-use std::convert::TryInto;
-use std::fmt;
-use std::rc::Rc;
-use std::sync::Arc;
+use alloc::borrow::ToOwned;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::sync::Arc;
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::convert::TryInto;
+use core::fmt;
 
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Clone, Copy)]
 enum Namespace {

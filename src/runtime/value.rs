@@ -6,8 +6,11 @@ use super::Substance;
 use crate::loader::Context;
 use crate::parsing::datetime;
 use crate::types::{DateTime, Number};
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::ops::{Add, Div, Mul, Neg, Sub};
 use serde_derive::{Deserialize, Serialize};
-use std::ops::{Add, Div, Mul, Neg, Sub};
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialOrd, Ord, PartialEq, Eq)]
 pub struct MissingDeps {
@@ -37,8 +40,8 @@ impl MissingDeps {
     }
 }
 
-impl std::fmt::Display for MissingDeps {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl core::fmt::Display for MissingDeps {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(f, "missing {}", self.needed.join(", "))
     }
 }

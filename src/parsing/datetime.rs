@@ -2,15 +2,18 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use crate::ast::{DateMatch, DatePattern, DateToken};
+use crate::loader::Context;
+use crate::types::{BaseUnit, BigInt, BigRat, DateTime, Dimensionality, Number, Numeric, TimeZone};
+use alloc::borrow::ToOwned;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::iter::Peekable;
 use jiff::civil::{Date, Era, ISOWeekDate, Time, Weekday};
 use jiff::fmt::strtime::Meridiem;
 use jiff::tz::Offset;
 use jiff::{SignedDuration, Span, Unit, Zoned};
-
-use crate::ast::{DateMatch, DatePattern, DateToken};
-use crate::loader::Context;
-use crate::types::{BaseUnit, BigInt, BigRat, DateTime, Dimensionality, Number, Numeric, TimeZone};
-use std::iter::Peekable;
 
 fn parse_fixed(value: &str, digits: usize) -> Option<i32> {
     if digits != 0 && value.len() != digits {
@@ -19,7 +22,7 @@ fn parse_fixed(value: &str, digits: usize) -> Option<i32> {
     i32::from_str_radix(value, 10).ok()
 }
 
-fn parse_range(value: &str, digits: usize, range: std::ops::RangeInclusive<i32>) -> Option<i32> {
+fn parse_range(value: &str, digits: usize, range: core::ops::RangeInclusive<i32>) -> Option<i32> {
     parse_fixed(value, digits).filter(|v| range.contains(v))
 }
 
@@ -27,7 +30,7 @@ fn numeric_match(
     tok: Option<&DateToken>,
     name: &str,
     digits: usize,
-    range: std::ops::RangeInclusive<i32>,
+    range: core::ops::RangeInclusive<i32>,
 ) -> Result<i32, String> {
     let tok = tok.ok_or_else(|| format!("Expected {}-digit {}, got eof", digits, name))?;
 
@@ -168,7 +171,7 @@ pub(crate) fn parse_date<I>(
 where
     I: Iterator<Item = DateToken> + Clone,
 {
-    use std::borrow::Borrow;
+    use core::borrow::Borrow;
 
     let tok = date.peek().cloned();
 
@@ -732,7 +735,7 @@ where
     Ok(out)
 }
 
-pub fn parse_datefile(file: &str) -> Vec<Vec<DatePattern>> {
+pub fn parse_datefile(file: &str) -> Result<Vec<Vec<DatePattern>>, String> {
     let mut defs = vec![];
     for (num, line) in file.lines().enumerate() {
         let line = line.split('#').next().unwrap();
@@ -740,13 +743,12 @@ pub fn parse_datefile(file: &str) -> Vec<Vec<DatePattern>> {
         if line.is_empty() {
             continue;
         }
-        let res = parse_datepattern(&mut line.chars().peekable());
-        match res {
-            Ok(res) => defs.push(res),
-            Err(e) => println!("Line {}: {}: {}", num, e, line),
+        match parse_datepattern(&mut line.chars().peekable()) {
+            Ok(def) => defs.push(def),
+            Err(err) => return Err(format!("[line {num}] {err}")),
         }
     }
-    defs
+    Ok(defs)
 }
 
 #[cfg(test)]

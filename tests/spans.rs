@@ -2,11 +2,9 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-use rink_core::{
-    output::fmt::{Span, TokenFmt},
-    parsing::text_query,
-    simple_context, Context,
-};
+use rink_core::output::fmt::{Span, TokenFmt};
+use rink_core::parsing::text_query;
+use rink_core::{simple_context, Context};
 
 thread_local! {
   static CONTEXT: Context = {

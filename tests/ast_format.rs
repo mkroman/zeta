@@ -2,12 +2,12 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
+use core::convert::TryFrom;
 use jiff::tz::{Offset, TimeZone};
 use rink_core::ast::{
     Conversion, DateMatch, DatePattern, DateToken, Degree, Expr, ExprString, Function,
 };
 use rink_core::parsing::text_query::{parse_expr, TokenIterator};
-use std::convert::TryFrom;
 
 fn parse_then_pretty(input: &str) -> String {
     let mut iter = TokenIterator::new(&input).peekable();

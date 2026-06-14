@@ -8,11 +8,16 @@ use crate::ast::{Expr, Precedence, UnaryOpType};
 use crate::output::Digits;
 use crate::runtime::MissingDeps;
 use crate::types::DateTime;
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::rc::Rc;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::fmt::{Display, Formatter, Result as FmtResult};
+use core::iter::once;
 use serde_derive::Serialize;
-use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::iter::once;
-use std::rc::Rc;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type")]
@@ -171,7 +176,7 @@ pub enum QueryError {
     Generic { message: String },
 }
 
-impl std::error::Error for QueryError {}
+impl core::error::Error for QueryError {}
 
 impl QueryError {
     pub fn generic(message: String) -> QueryError {

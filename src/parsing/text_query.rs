@@ -5,8 +5,12 @@
 use crate::ast::*;
 use crate::output::Digits;
 use crate::types::{BigInt, BigRat, Numeric, TimeZone};
-use std::iter::Peekable;
-use std::str::Chars;
+use alloc::borrow::ToOwned;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
+use core::iter::Peekable;
+use core::str::Chars;
 
 #[derive(Debug, Clone)]
 pub enum Token {
@@ -366,7 +370,7 @@ impl<'a> Iterator for TokenIterator<'a> {
                         }
                     }
                     let v = u32::from_str_radix(&*buf, 16).unwrap();
-                    if let Some(c) = ::std::char::from_u32(v) {
+                    if let Some(c) = ::core::char::from_u32(v) {
                         let mut buf = String::new();
                         buf.push(c);
                         Token::Ident(buf)
@@ -842,7 +846,7 @@ pub fn parse_unitlist(iter: &mut Iter<'_>) -> Option<Vec<String>> {
 }
 
 pub fn parse_offset(iter: &mut Iter<'_>) -> Option<i64> {
-    use std::str::FromStr;
+    use core::str::FromStr;
 
     let sign = match iter.next().unwrap() {
         Token::Plus => 1,

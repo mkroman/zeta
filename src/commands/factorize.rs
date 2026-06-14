@@ -3,9 +3,12 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::types::{Dimensionality, Number, Numeric};
-use std::cmp;
-use std::collections::{BTreeMap, BinaryHeap};
-use std::rc::Rc;
+use alloc::collections::{BTreeMap, BinaryHeap};
+use alloc::rc::Rc;
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+use core::cmp;
 
 #[derive(PartialEq, Ord, Eq, Debug)]
 pub struct Factors(pub usize, pub Vec<Rc<String>>);

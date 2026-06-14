@@ -7,7 +7,12 @@ use crate::ast::{Conversion, DatePattern, Expr, Query};
 use crate::output::{ConversionReply, Digits, NotFoundError, NumberParts, QueryError, QueryReply};
 use crate::types::{BaseUnit, BigInt, DateTime, Dimensionality, Number, Numeric};
 use crate::{commands, Value};
-use std::collections::BTreeMap;
+use alloc::borrow::ToOwned;
+use alloc::boxed::Box;
+use alloc::collections::BTreeMap;
+use alloc::string::{String, ToString};
+use alloc::vec::Vec;
+use alloc::{format, vec};
 
 /// The evaluation context that contains unit definitions.
 #[derive(Debug)]
@@ -60,9 +65,10 @@ impl Context {
         self.registry.datepatterns.append(&mut dates)
     }
 
-    pub fn load_date_file(&mut self, file: &str) {
-        let dates = crate::parsing::datetime::parse_datefile(file);
-        self.load_dates(dates)
+    pub fn load_date_file(&mut self, file: &str) -> Result<(), String> {
+        let dates = crate::parsing::datetime::parse_datefile(file)?;
+        self.load_dates(dates);
+        Ok(())
     }
 
     /// Given a unit name, returns its value if it exists. Supports SI
@@ -87,9 +93,9 @@ impl Context {
     /// (e.g. you should prefix "1.0 / " or replace "multiply" with
     /// "divide" when rendering it).
     pub fn describe_unit(&self, value: &Number) -> (bool, String) {
-        use std::io::Write;
+        use core::fmt::Write;
 
-        let mut buf = vec![];
+        let mut buf = String::new();
         let mut recip = false;
         let square = Number {
             value: Numeric::one(),
@@ -113,7 +119,7 @@ impl Context {
             recip = true;
             write!(buf, "{}", name).unwrap();
         } else {
-            let helper = |dim: &BaseUnit, pow: i64, buf: &mut Vec<u8>| {
+            let helper = |dim: &BaseUnit, pow: i64, buf: &mut String| {
                 let unit = Dimensionality::new_dim(dim.clone(), pow);
                 if let Some(name) = self.registry.quantities.get(&unit) {
                     write!(buf, " {}", name).unwrap();
@@ -158,7 +164,7 @@ impl Context {
             buf.remove(0);
         }
 
-        (recip, String::from_utf8(buf).unwrap())
+        (recip, buf)
     }
 
     pub fn typo_dym<'a>(&'a self, what: &str) -> Option<&'a str> {
@@ -198,7 +204,7 @@ impl Context {
 
     // Takes the string definition.units file, parses it, and loads it.
     pub fn load_definitions(&mut self, content: &str) -> Result<(), String> {
-        let defs = crate::loader::gnu_units::parse_str(&content);
+        let defs = crate::loader::gnu_units::parse_str(&content)?;
         self.load(defs)
     }
 
@@ -222,7 +228,7 @@ impl Context {
             self.load(live_defs)?;
         };
 
-        let base_defs = crate::loader::gnu_units::parse_str(currency_units);
+        let base_defs = crate::loader::gnu_units::parse_str(currency_units)?;
         self.load(base_defs)?;
         Ok(())
     }

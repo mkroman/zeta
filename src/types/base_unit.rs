@@ -1,5 +1,8 @@
-use std::{borrow::Borrow, fmt, sync::Arc};
-
+use alloc::borrow::ToOwned;
+use alloc::string::String;
+use alloc::sync::Arc;
+use core::borrow::Borrow;
+use core::fmt;
 use serde_derive::{Deserialize, Serialize};
 
 /// A newtype for a string dimension ID, so that we can implement traits for it.

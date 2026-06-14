@@ -4,9 +4,12 @@
 
 use crate::output::{Digits, NumericParts};
 use crate::types::{BigInt, BigRat};
+use alloc::borrow::ToOwned;
+use alloc::format;
+use alloc::string::String;
+use core::cmp::Ordering;
+use core::ops::{Add, Div, Mul, Neg, Rem, Sub};
 use serde_derive::{Deserialize, Serialize};
-use std::cmp::Ordering;
-use std::ops::{Add, Div, Mul, Neg, Rem, Sub};
 
 /// Number type.
 #[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
@@ -121,7 +124,7 @@ impl Numeric {
         frac: Option<&str>,
         exp: Option<&str>,
     ) -> Result<Numeric, String> {
-        use std::str::FromStr;
+        use core::str::FromStr;
 
         let num = BigInt::from_str_radix(integer, 10).unwrap();
         let frac = if let Some(frac) = frac {
@@ -152,7 +155,7 @@ impl Numeric {
 
     /// Returns (is_exact, repr).
     pub fn to_string(&self, base: u8, digits: Digits) -> (bool, String) {
-        use std::num::FpCategory;
+        use core::num::FpCategory;
 
         match *self {
             Numeric::Rational(ref rational) => rational.to_string(base, digits),
@@ -274,7 +277,9 @@ impl<'a> Neg for &'a Numeric {
 
 #[cfg(test)]
 mod tests {
-    use crate::{output::Digits, types::Numeric};
+    use crate::output::Digits;
+    use crate::types::Numeric;
+    use alloc::borrow::ToOwned;
 
     #[test]
     fn test_tostring_simple() {

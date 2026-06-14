@@ -7,9 +7,11 @@ use crate::loader::Context;
 use crate::output::{Digits, NumberParts};
 use crate::runtime::Show;
 use crate::types::{BigInt, Numeric};
+use alloc::string::{String, ToString};
+use alloc::{format, vec};
+use core::fmt;
+use core::ops::{Add, Div, Mul, Neg, Sub};
 use serde_derive::{Deserialize, Serialize};
-use std::fmt;
-use std::ops::{Add, Div, Mul, Neg, Sub};
 
 /// The basic representation of a number with a unit.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -353,9 +355,9 @@ impl Number {
     }
 
     pub fn unit_to_string(unit: &Dimensionality) -> String {
-        use std::io::Write;
+        use core::fmt::Write;
 
-        let mut out = vec![];
+        let mut out = String::new();
         let mut frac = vec![];
 
         for (dim, &exp) in unit.iter() {
@@ -382,7 +384,7 @@ impl Number {
         if !out.is_empty() {
             out.remove(0);
         }
-        String::from_utf8(out).unwrap()
+        out
     }
 
     fn pretty_unit(&self, context: &Context) -> Dimensionality {
