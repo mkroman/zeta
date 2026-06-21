@@ -71,6 +71,14 @@ impl DateTime {
         }
     }
 
+    pub fn from_millis_utc(millis: i64) -> DateTime {
+        DateTime {
+            dt: Timestamp::new(millis / 1000, ((millis % 1000) * 1000_000) as i32)
+                .unwrap()
+                .to_zoned(TimeZone::UTC),
+        }
+    }
+
     pub fn checked_sub(&self, right: SignedDuration) -> Option<DateTime> {
         self.dt.checked_sub(right).map(Into::into).ok()
     }
@@ -105,5 +113,16 @@ impl<'a> ops::Sub for &'a DateTime {
 impl From<Zoned> for DateTime {
     fn from(value: Zoned) -> Self {
         DateTime { dt: value }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DateTime;
+
+    #[test]
+    fn test_from_millis_utc() {
+        let dt = DateTime::from_millis_utc(1781746175823);
+        assert_eq!(dt.to_rfc3339(), "2026-06-18 01:29:35");
     }
 }
