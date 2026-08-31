@@ -47,6 +47,18 @@ fn reformat(input: &str) -> String {
 }
 
 #[test]
+fn test_number_literals() {
+    assert_eq!(reformat("1.0000"), "<number>1.0000");
+    assert_eq!(reformat("0001"), "<number>0001");
+    assert_eq!(reformat("0x0020"), "<number>0x0020");
+    assert_eq!(reformat("0o0020"), "<number>0o0020");
+    assert_eq!(reformat("0b0010"), "<number>0b0010");
+    assert_eq!(reformat("0x1P2"), "<number>0x1p2");
+    assert_eq!(reformat("0X1"), "<number>0x1");
+    assert_eq!(reformat("6R10"), "<number>6r10");
+}
+
+#[test]
 fn test_temperature() {
     assert_eq!(reformat("5degC"), "<number>5<plain> °C");
     assert_eq!(reformat("5degF"), "<number>5<plain> °F");

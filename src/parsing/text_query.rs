@@ -4,7 +4,7 @@
 
 use crate::ast::*;
 use crate::output::Digits;
-use crate::types::{BigInt, BigRat, Numeric, TimeZone};
+use crate::types::TimeZone;
 use alloc::borrow::ToOwned;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -12,16 +12,15 @@ use alloc::{format, vec};
 use core::iter::Peekable;
 use core::str::Chars;
 
+use super::numeric_literal::NumericLiteral;
+
 #[derive(Debug, Clone)]
 pub enum Token {
     Newline,
     Comment(usize),
     Ident(String),
-    Decimal(String, Option<String>, Option<String>),
+    Numeric(NumericLiteral),
     Exponent(String),
-    Hex(String),
-    Oct(String),
-    Bin(String),
     Quote(String),
     Slash,
     Pipe,
@@ -53,11 +52,8 @@ fn describe(token: &Token) -> String {
     match *token {
         Token::Newline | Token::Comment(_) => "\\n".to_owned(),
         Token::Ident(_) => "ident".to_owned(),
-        Token::Decimal(_, _, _) => "number".to_owned(),
+        Token::Numeric(_) => "numeric".to_owned(),
         Token::Exponent(_) => "exponent".to_owned(),
-        Token::Hex(_) => "hex".to_owned(),
-        Token::Oct(_) => "octal".to_owned(),
-        Token::Bin(_) => "binary".to_owned(),
         Token::Quote(_) => "quote".to_owned(),
         Token::Slash => "`/`".to_owned(),
         Token::Pipe => "`|`".to_owned(),
@@ -205,115 +201,104 @@ impl<'a> Iterator for TokenIterator<'a> {
                 _ => Token::Slash,
             },
             x @ '0'..='9' | x @ '.' => {
-                if x == '0' && self.0.peek() == Some(&'x') {
-                    self.0.next();
-                    let mut hex = String::new();
+                let mut digits = String::new();
+                let mut radix = 0;
+                let mut exponent = 0;
+                let mut base = 10;
 
-                    while let Some(c) = self.0.peek().cloned() {
-                        match c {
-                            '0'..='9' | 'a'..='f' | 'A'..='F' => hex.push(self.0.next().unwrap()),
-                            '\u{2009}' | '_' => {
-                                self.0.next();
-                            }
-                            _ => break,
-                        }
-                    }
-                    if hex.is_empty() {
-                        return Some(Token::Error(
-                            "Malformed hexadecimal literal: No digits after 0x".to_owned(),
-                        ));
-                    }
-                    return Some(Token::Hex(hex));
+                if x == '0' && matches!(self.0.peek(), Some('x' | 'X')) {
+                    self.0.next();
+                    base = 16;
+                } else if x == '0' && matches!(self.0.peek(), Some('o' | 'O')) {
+                    self.0.next();
+                    base = 8;
+                } else if x == '0' && matches!(self.0.peek(), Some('b' | 'B')) {
+                    self.0.next();
+                    base = 2;
+                } else if x != '.' {
+                    digits.push(x);
                 }
 
-                if x == '0' && self.0.peek() == Some(&'o') {
-                    self.0.next();
-                    let mut oct = String::new();
-
-                    while let Some(c) = self.0.peek().cloned() {
-                        match c {
-                            '0'..='7' => oct.push(self.0.next().unwrap()),
-                            '\u{2009}' | '_' => {
-                                self.0.next();
-                            }
-                            _ => break,
-                        }
-                    }
-                    if oct.is_empty() {
-                        return Some(Token::Error(
-                            "Malformed octal literal: No digits after 0o".to_owned(),
-                        ));
-                    }
-                    return Some(Token::Oct(oct));
+                if x == '.' {
+                    digits.push('0');
                 }
 
-                if x == '0' && self.0.peek() == Some(&'b') {
-                    self.0.next();
-                    let mut bin = String::new();
-
-                    while let Some(c) = self.0.peek().cloned() {
-                        match c {
-                            '0' | '1' => bin.push(self.0.next().unwrap()),
-                            '\u{2009}' | '_' => {
-                                self.0.next();
-                            }
-                            _ => break,
-                        }
-                    }
-                    if bin.is_empty() {
-                        return Some(Token::Error(
-                            "Malformed binary literal: No digits after 0b".to_owned(),
-                        ));
-                    }
-                    return Some(Token::Bin(bin));
-                }
-
-                let mut integer = String::new();
-                let mut frac = None;
-                let mut exp = None;
-
-                // integer component
+                // integer part
                 if x != '.' {
-                    integer.push(x);
                     while let Some(c) = self.0.peek().cloned() {
                         match c {
-                            '0'..='9' => integer.push(self.0.next().unwrap()),
+                            d if d.is_digit(base as u32) => digits.push(self.0.next().unwrap()),
                             '\u{2009}' | '_' => {
                                 self.0.next();
                             }
                             _ => break,
                         }
                     }
-                } else {
-                    integer.push('0');
                 }
+
+                // custom base
+                if let Some('r' | 'R') = self.0.peek() {
+                    self.0.next();
+                    match u8::from_str_radix(&digits, 10) {
+                        Ok(value @ 2..=36) => {
+                            base = value;
+                            digits.clear();
+
+                            // parse integer part again
+                            while let Some(c) = self.0.peek().cloned() {
+                                match c {
+                                    d if d.is_digit(base as u32) => {
+                                        digits.push(self.0.next().unwrap())
+                                    }
+                                    '\u{2009}' | '_' => {
+                                        self.0.next();
+                                    }
+                                    _ => break,
+                                }
+                            }
+                        }
+                        Ok(value) => {
+                            return Some(Token::Error(format!(
+                                "Malformed number literal: Base must be in the range 2 to 36, got {value}"
+                            )));
+                        }
+                        Err(err) => {
+                            return Some(Token::Error(format!(
+                                "Malformed number literal: Expected a valid radix: {err}"
+                            )));
+                        }
+                    }
+                }
+
                 // fractional component
                 if x == '.' || Some('.') == self.0.peek().cloned() {
-                    let mut buf = String::new();
                     if x != '.' {
                         self.0.next();
                     }
                     while let Some(c) = self.0.peek().cloned() {
                         match c {
-                            '0'..='9' => buf.push(self.0.next().unwrap()),
+                            d if d.is_digit(base as u32) => {
+                                digits.push(self.0.next().unwrap());
+                                radix += 1;
+                            }
                             '\u{2009}' | '_' => {
                                 self.0.next();
                             }
                             _ => break,
                         }
                     }
-                    if buf.is_empty() {
+                    if radix == 0 {
                         return Some(Token::Error(
                             "Malformed number literal: No digits after decimal point".to_owned(),
                         ));
                     }
-                    frac = Some(buf)
                 }
+
                 // exponent
-                if let Some('e') = self.0.peek().cloned().map(|x| x.to_ascii_lowercase()) {
+                if let Some('e' | 'E' | 'p' | 'P' | '&') = self.0.peek() {
                     let mut buf = String::new();
                     self.0.next();
-                    if let Some('e') = self.0.peek().cloned().map(|x| x.to_ascii_lowercase()) {
+                    if let Some('e' | 'E' | 'p' | 'P' | '&') = self.0.peek() {
                         self.0.next();
                     }
                     if let Some(c) = self.0.peek().cloned() {
@@ -327,6 +312,7 @@ impl<'a> Iterator for TokenIterator<'a> {
                             _ => (),
                         }
                     }
+                    // exponent is always in base 10, not matching the mantissa
                     while let Some(c) = self.0.peek().cloned() {
                         match c {
                             '0'..='9' => buf.push(self.0.next().unwrap()),
@@ -337,14 +323,33 @@ impl<'a> Iterator for TokenIterator<'a> {
                             _ => break,
                         }
                     }
-                    if buf.is_empty() {
+                    if buf.is_empty() || buf == "-" {
                         return Some(Token::Error(
                             "Malformed number literal: No digits after exponent".to_owned(),
                         ));
                     }
-                    exp = Some(buf)
+                    match i32::from_str_radix(&buf, 10) {
+                        Ok(res) => exponent = res,
+                        Err(err) => {
+                            return Some(Token::Error(format!(
+                                "Malformed number literal: Invalid exponent: {err}"
+                            )))
+                        }
+                    }
                 }
-                Token::Decimal(integer, frac, exp)
+
+                if digits.is_empty() {
+                    return Some(Token::Error(
+                        "Malformed number literal: No digits after prefix".to_owned(),
+                    ));
+                }
+
+                Token::Numeric(NumericLiteral {
+                    digits,
+                    radix,
+                    exponent,
+                    base,
+                })
             }
             x if digit_from_superscript(x).is_some() => {
                 let mut integer = String::new();
@@ -581,14 +586,6 @@ fn parse_function(iter: &mut Iter<'_>, func: Function) -> Expr {
     Expr::new_call(func, args)
 }
 
-fn parse_radix(num: &str, base: u32, description: &str) -> Expr {
-    BigInt::from_str_radix(num, base)
-        .map(|x| BigRat::ratio(&x, &BigInt::one()))
-        .map(Numeric::Rational)
-        .map(Expr::new_const)
-        .unwrap_or_else(|_| Expr::new_error(format!("Failed to parse {}", description)))
-}
-
 fn parse_term(iter: &mut Iter<'_>) -> Expr {
     match iter.next().unwrap() {
         Token::Ident(ref id) => {
@@ -616,16 +613,7 @@ fn parse_term(iter: &mut Iter<'_>) -> Expr {
             }
         }
         Token::Quote(string) => Expr::Quote { string },
-        Token::Decimal(num, frac, exp) => Numeric::from_parts(
-            &*num,
-            frac.as_ref().map(|x| &**x),
-            exp.as_ref().map(|x| &**x),
-        )
-        .map(Expr::new_const)
-        .unwrap_or_else(Expr::new_error),
-        Token::Hex(num) => parse_radix(&*num, 16, "hex"),
-        Token::Oct(num) => parse_radix(&*num, 8, "octal"),
-        Token::Bin(num) => parse_radix(&*num, 2, "binary"),
+        Token::Numeric(numeric) => Expr::new_const(numeric),
         Token::LPar => {
             let res = parse_expr(iter);
             match iter.next().unwrap() {
@@ -664,8 +652,13 @@ fn parse_pow(iter: &mut Iter<'_>) -> Expr {
             Expr::new_pow(left, right)
         }
         Token::Exponent(ref exp_str) => {
-            let res = Numeric::from_parts(&exp_str, None, None);
-            let exp = res.map(Expr::new_const).unwrap_or_else(Expr::new_error);
+            let exp = NumericLiteral {
+                digits: exp_str.clone(),
+                radix: 0,
+                exponent: 0,
+                base: 10,
+            };
+            let exp = Expr::new_const(exp);
             iter.next();
             Expr::new_pow(left, exp)
         }
@@ -846,15 +839,13 @@ pub fn parse_unitlist(iter: &mut Iter<'_>) -> Option<Vec<String>> {
 }
 
 pub fn parse_offset(iter: &mut Iter<'_>) -> Option<i64> {
-    use core::str::FromStr;
-
     let sign = match iter.next().unwrap() {
         Token::Plus => 1,
         Token::Minus => -1,
         _ => return None,
     };
     let hour = match iter.next().unwrap() {
-        Token::Decimal(ref i, None, None) if i.len() == 2 => i.clone(),
+        Token::Numeric(ref lit) if lit.is_integer_n_digits(2) => lit.as_integer()? as i64,
         _ => return None,
     };
     match iter.next().unwrap() {
@@ -862,10 +853,10 @@ pub fn parse_offset(iter: &mut Iter<'_>) -> Option<i64> {
         _ => return None,
     }
     let min = match iter.next().unwrap() {
-        Token::Decimal(ref i, None, None) if i.len() == 2 => i.clone(),
+        Token::Numeric(ref lit) if lit.is_integer_n_digits(2) => lit.as_integer()? as i64,
         _ => return None,
     };
-    Some(sign * (i64::from_str(&*hour).unwrap() * 3600 + i64::from_str(&*min).unwrap() * 60))
+    Some(sign * hour * 3600 + min * 60)
 }
 
 pub fn parse_query(iter: &mut Iter<'_>) -> Query {
@@ -904,14 +895,18 @@ pub fn parse_query(iter: &mut Iter<'_>) -> Query {
                 Token::Ident(ref s) if s == "digits" => {
                     iter.next();
                     match iter.peek().cloned() {
-                        Some(Token::Decimal(int, None, None)) => {
+                        Some(Token::Numeric(lit)) => {
                             iter.next();
-                            match u64::from_str_radix(&*int, 10) {
-                                Ok(v) => Digits::Digits(v),
-                                Err(e) => {
-                                    return Query::Error(format!("Failed to parse digits: {}", e))
-                                }
+                            if !lit.is_integer() {
+                                return Query::Error(format!("`digits N` must be an integer"));
                             }
+                            let Some(value @ 0..) = lit.as_integer() else {
+                                return Query::Error(format!(
+                                    "`digits N` value must be positive and reasonably sized"
+                                ));
+                            };
+
+                            Digits::Digits(value as u64)
                         }
                         _ => Digits::FullInt,
                     }
@@ -934,27 +929,28 @@ pub fn parse_query(iter: &mut Iter<'_>) -> Query {
                 Token::Ident(ref s) if s == "base" => {
                     iter.next();
                     match iter.next() {
-                        Some(Token::Decimal(int, None, None)) => {
-                            match u64::from_str_radix(&*int, 10) {
-                                Ok(v @ 2..=36) => Some(v as u8),
-                                Ok(v) => {
-                                    return Query::Error(format!(
-                                        "Unsupported base {}, must be from 2 to 36",
-                                        v
-                                    ))
-                                }
-                                Err(e) => {
-                                    return Query::Error(format!("Failed to parse base: {}", e))
-                                }
+                        Some(Token::Numeric(lit)) => {
+                            if !lit.is_integer() {
+                                return Query::Error(format!("`base N` must be an integer"));
                             }
+                            let Some(base @ 2..=36) = lit.as_integer() else {
+                                return Query::Error(format!(
+                                    "`base N` must be in the range 2 to 36"
+                                ));
+                            };
+                            Some(base as u8)
                         }
                         Some(x) => {
                             return Query::Error(format!(
-                                "Expected decimal base, got {}",
+                                "`base` must be followed by an integer, got {}",
                                 describe(&x)
                             ))
                         }
-                        None => return Query::Error("Expected decimal base, got eof".to_string()),
+                        None => {
+                            return Query::Error(
+                                "`base` must be followed by an integer".to_string(),
+                            )
+                        }
                     }
                 }
                 Token::Ident(ref s) if s == "hex" || s == "hexadecimal" || s == "base16" => {
@@ -999,6 +995,8 @@ fn is_valid_timezone(s: &String) -> bool {
 
 #[cfg(test)]
 mod test {
+    use crate::types::Numeric;
+
     use super::*;
 
     fn parse(input: &str) -> String {
@@ -1078,6 +1076,168 @@ mod test {
         assert_eq!(
             parse("1."),
             "<error: Expected term, got <Malformed number literal: No digits after decimal point>>"
+        );
+    }
+
+    fn parse_numeric(input: &str) -> String {
+        let mut iter = TokenIterator::new(input);
+        let Some(first) = iter.next() else {
+            return "no tokens".to_owned();
+        };
+        if let Token::Error(err) = first {
+            return err;
+        }
+        let Token::Numeric(lit) = first else {
+            return "not a numeric literal".to_owned();
+        };
+        let Ok(numeric) = Numeric::from_literal(&lit) else {
+            return "from_literal failed".to_owned();
+        };
+        let (_exact, string) = numeric.to_string(10, Digits::FullInt);
+        string
+    }
+
+    #[test]
+    fn number_edge_cases() {
+        assert_eq!(parse_numeric("1"), "1");
+        assert_eq!(parse_numeric("1.0"), "1");
+        assert_eq!(parse_numeric("0.1"), "0.1");
+        assert_eq!(parse_numeric("0.0"), "0");
+        assert_eq!(parse_numeric("0.01"), "0.01");
+        assert_eq!(parse_numeric(".01"), "0.01");
+        assert_eq!(parse_numeric("1000"), "1000");
+        assert_eq!(parse_numeric("1_000"), "1000");
+        assert_eq!(parse_numeric("1_000.1"), "1000.1");
+        assert_eq!(parse_numeric("1.000_1"), "1.0001");
+        assert_eq!(parse_numeric("1e2"), "100");
+        assert_eq!(parse_numeric("1e+2"), "100");
+        assert_eq!(parse_numeric("1e-2"), "0.01");
+        assert_eq!(parse_numeric("1e1_0"), "10000000000");
+        assert_eq!(parse_numeric("1_000_000"), "1000000");
+        assert_eq!(parse_numeric("1_000_000.1"), "1000000.1");
+
+        assert_eq!(parse_numeric("0x1"), "1");
+        assert_eq!(parse_numeric("0x1.0"), "1");
+        assert_eq!(parse_numeric("0x0.1"), "0.0625");
+        assert_eq!(parse_numeric("0x0.0"), "0");
+        assert_eq!(parse_numeric("0x0.01"), "0.00390625");
+        assert_eq!(parse_numeric("0x.01"), "0.00390625");
+        assert_eq!(parse_numeric("0x1000"), "4096");
+        assert_eq!(parse_numeric("0x1_000"), "4096");
+        assert_eq!(parse_numeric("0x1_000.1"), "4096.0625");
+        assert_eq!(parse_numeric("0x1.000_1"), "1.0000152587890625");
+        // e is a valid digit in bases 15 and above,
+        // but p is accepted as an alternative
+        assert_eq!(parse_numeric("0x1p2"), "256");
+        assert_eq!(parse_numeric("0x1p+2"), "256");
+        assert_eq!(parse_numeric("0x1p-2"), "0.00390625");
+        assert_eq!(parse_numeric("0x1p1_0"), "1099511627776");
+        assert_eq!(parse_numeric("0x1_000_000"), "16777216");
+        assert_eq!(parse_numeric("0x1_000_000.1"), "16777216.0625");
+
+        assert_eq!(parse_numeric("0b1"), "1");
+        assert_eq!(parse_numeric("0b1.0"), "1");
+        assert_eq!(parse_numeric("0b0.1"), "0.5");
+        assert_eq!(parse_numeric("0b0.0"), "0");
+        assert_eq!(parse_numeric("0b0.01"), "0.25");
+        assert_eq!(parse_numeric("0b.01"), "0.25");
+        assert_eq!(parse_numeric("0b1000"), "8");
+        assert_eq!(parse_numeric("0b1_000"), "8");
+        assert_eq!(parse_numeric("0b1_000.1"), "8.5");
+        assert_eq!(parse_numeric("0b1.000_1"), "1.0625");
+        assert_eq!(parse_numeric("0b1e2"), "4");
+        assert_eq!(parse_numeric("0b1e+2"), "4");
+        assert_eq!(parse_numeric("0b1e-2"), "0.25");
+        assert_eq!(parse_numeric("0b1e1_0"), "1024");
+        assert_eq!(parse_numeric("0b1_000_000"), "64");
+        assert_eq!(parse_numeric("0b1_000_000.1"), "64.5");
+
+        assert_eq!(parse_numeric("0o1"), "1");
+        assert_eq!(parse_numeric("0o1.0"), "1");
+        assert_eq!(parse_numeric("0o0.1"), "0.125");
+        assert_eq!(parse_numeric("0o0.0"), "0");
+        assert_eq!(parse_numeric("0o0.01"), "0.015625");
+        assert_eq!(parse_numeric("0o.01"), "0.015625");
+        assert_eq!(parse_numeric("0o1000"), "512");
+        assert_eq!(parse_numeric("0o1_000"), "512");
+        assert_eq!(parse_numeric("0o1_000.1"), "512.125");
+        assert_eq!(parse_numeric("0o1.000_1"), "1.000244140625");
+        assert_eq!(parse_numeric("0o1e2"), "64");
+        assert_eq!(parse_numeric("0o1e+2"), "64");
+        assert_eq!(parse_numeric("0o1e-2"), "0.015625");
+        assert_eq!(parse_numeric("0o1e1_0"), "1073741824");
+        assert_eq!(parse_numeric("0o1_000_000"), "262144");
+        assert_eq!(parse_numeric("0o1_000_000.1"), "262144.125");
+
+        assert_eq!(parse_numeric("6r1"), "1");
+        assert_eq!(parse_numeric("6r1.0"), "1");
+        assert_eq!(parse_numeric("6r0.1"), "0.1[6]...");
+        assert_eq!(parse_numeric("6r0.0"), "0");
+        assert_eq!(parse_numeric("6r0.01"), "0.02[7]...");
+        assert_eq!(parse_numeric("6r.01"), "0.02[7]...");
+        assert_eq!(parse_numeric("6r1000"), "216");
+        assert_eq!(parse_numeric("6r1_000"), "216");
+        assert_eq!(parse_numeric("6r1_000.1"), "216.1[6]...");
+        assert_eq!(parse_numeric("6r1.000_1"), "1.0007[716049382]...");
+        assert_eq!(parse_numeric("6r1e2"), "36");
+        assert_eq!(parse_numeric("6r1e+2"), "36");
+        assert_eq!(parse_numeric("6r1e-2"), "0.02[7]...");
+        assert_eq!(parse_numeric("6r1e1_0"), "60466176");
+        assert_eq!(parse_numeric("6r1_000_000"), "46656");
+        assert_eq!(parse_numeric("6r1_000_000.1"), "46656.1[6]...");
+
+        // error cases
+        assert_eq!(
+            parse_numeric("0e"),
+            "Malformed number literal: No digits after exponent"
+        );
+        assert_eq!(
+            parse_numeric("0."),
+            "Malformed number literal: No digits after decimal point"
+        );
+        assert_eq!(
+            parse_numeric("0x"),
+            "Malformed number literal: No digits after prefix"
+        );
+        assert_eq!(
+            parse_numeric("0o"),
+            "Malformed number literal: No digits after prefix"
+        );
+        assert_eq!(
+            parse_numeric("0b"),
+            "Malformed number literal: No digits after prefix"
+        );
+        assert_eq!(
+            parse_numeric("0e100000000000000000000"),
+            "Malformed number literal: Invalid exponent: number too large to fit in target type"
+        );
+        assert_eq!(
+            parse_numeric("0e-"),
+            "Malformed number literal: No digits after exponent"
+        );
+
+        // valid bases
+        assert_eq!(
+            parse_numeric("10r"),
+            "Malformed number literal: No digits after prefix"
+        );
+        assert_eq!(
+            parse_numeric("0r1"),
+            "Malformed number literal: Base must be in the range 2 to 36, got 0"
+        );
+        assert_eq!(
+            parse_numeric("1r1"),
+            "Malformed number literal: Base must be in the range 2 to 36, got 1"
+        );
+        assert_eq!(parse_numeric("2r1"), "1");
+        assert_eq!(parse_numeric("36rz"), "35");
+        assert_eq!(
+            parse_numeric("37rz"),
+            "Malformed number literal: Base must be in the range 2 to 36, got 37"
+        );
+        assert_eq!(
+            parse_numeric("3000r1"),
+            "Malformed number literal: Expected a valid radix: number too large to fit in target type"
         );
     }
 

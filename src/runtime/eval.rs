@@ -90,7 +90,9 @@ pub(crate) fn eval_expr(ctx: &Context, expr: &Expr) -> Result<Value, QueryError>
             })
             .ok_or_else(|| QueryError::NotFound(ctx.unknown_unit_err(name))),
         Expr::Quote { ref string } => Ok(Value::Number(Number::one_unit(BaseUnit::new(string)))),
-        Expr::Const { ref value } => Ok(Value::Number(Number::new(value.clone()))),
+        Expr::Const { ref value } => Ok(Value::Number(Number::new(
+            Numeric::from_literal(value).map_err(QueryError::generic)?,
+        ))),
         Expr::Date { ref tokens } => match datetime::try_decode(tokens, ctx) {
             Ok(date) => Ok(Value::DateTime(date)),
             Err(e) => Err(QueryError::generic(e)),
@@ -482,7 +484,7 @@ pub fn eval_unit_name(
             map.insert(ctx.canonicalize(&**name).unwrap_or_else(|| name.clone()), 1);
             Ok((map, Numeric::one()))
         }
-        Expr::Const { ref value } => Ok((BTreeMap::new(), value.clone())),
+        Expr::Const { ref value } => Ok((BTreeMap::new(), Numeric::from_literal(value)?)),
         Expr::BinOp(ref binop) => match binop.op {
             BinOpType::Equals => match *binop.left {
                 Expr::Unit { ref name } => {

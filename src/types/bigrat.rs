@@ -70,6 +70,12 @@ impl BigRat {
         self.inner.to_f64().unwrap()
     }
 
+    pub fn pow(&self, exp: i32) -> BigRat {
+        BigRat {
+            inner: self.inner.pow(exp),
+        }
+    }
+
     // Checks if this is a small-period recurring number. Returns the
     // digits that recur as well as the period.
     //
@@ -128,6 +134,13 @@ impl BigRat {
         let mut buf = String::new();
         if sign {
             buf.push('-');
+        }
+        match base {
+            10 => {}
+            2 => buf.push_str("0b"),
+            8 => buf.push_str("0o"),
+            16 => buf.push_str("0x"),
+            _ => buf.push_str(&format!("{base}r")),
         }
         let zero = BigRat::zero();
         let one = BigInt::one();
@@ -260,7 +273,13 @@ impl BigRat {
             result.push('.');
             result.push('0');
         }
-        result.push('e');
+        if base > 25 {
+            result.push('&');
+        } else if base > 14 {
+            result.push('p');
+        } else {
+            result.push('e');
+        }
         result.push_str(&format!("{}", intdigits));
         (is_exact, result)
     }
@@ -293,6 +312,22 @@ impl BigRat {
 impl From<NumRat> for BigRat {
     fn from(inner: NumRat) -> BigRat {
         BigRat { inner }
+    }
+}
+
+impl From<BigInt> for BigRat {
+    fn from(value: BigInt) -> Self {
+        BigRat {
+            inner: NumRat::from(value.into_inner()),
+        }
+    }
+}
+
+impl From<i64> for BigRat {
+    fn from(value: i64) -> Self {
+        BigRat {
+            inner: NumRat::from(num_bigint::BigInt::from(value)),
+        }
     }
 }
 

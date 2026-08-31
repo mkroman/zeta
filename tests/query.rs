@@ -229,12 +229,13 @@ fn test_time_hms() {
 
 #[test]
 fn test_bases() {
-    test("pi -> hex", "approx. 3.243f6a (dimensionless)");
-    test("pi -> oct", "approx. 3.110375 (dimensionless)");
-    test("pi -> bin", "approx. 11.00100 (dimensionless)");
-    test("pi m -> hex m", "approx. 3.243f6a meter (length)");
-    test("pi m -> oct m", "approx. 3.110375 meter (length)");
-    test("pi m -> bin m", "approx. 11.00100 meter (length)");
+    test("pi -> hex", "approx. 0x3.243f6a (dimensionless)");
+    test("pi -> oct", "approx. 0o3.110375 (dimensionless)");
+    test("pi -> bin", "approx. 0b11.00100 (dimensionless)");
+    test("pi -> base 6", "approx. 6r3.050330 (dimensionless)");
+    test("pi m -> hex m", "approx. 0x3.243f6a meter (length)");
+    test("pi m -> oct m", "approx. 0o3.110375 meter (length)");
+    test("pi m -> bin m", "approx. 0b11.00100 meter (length)");
     test(
         "100K -> hex °C",
         "Conversion to °C is not defined in base 16",
@@ -243,13 +244,11 @@ fn test_bases() {
         "now -> hex +00:00",
         "Conversion to 00:00 is not defined in base 16",
     );
-    test("256 -> base 16", "100 (dimensionless)");
+    test("256 -> base 16", "0x100 (dimensionless)");
 
-    test(
-        "123 -> base 37",
-        "Unsupported base 37, must be from 2 to 36",
-    );
-    test("123 -> base 0xf", "Expected decimal base, got hex");
+    test("123 -> base 37", "`base N` must be in the range 2 to 36");
+    test("123 -> base 1.5", "`base N` must be an integer");
+    test("123 -> base 0xf", "15r83 (dimensionless)");
 }
 
 #[test]
@@ -500,10 +499,15 @@ fn test_radix() {
     test("0xff", "255 (dimensionless)");
     test(
         "0off",
-        "Expected term, got <Malformed octal literal: No digits after 0o>",
+        "Expected term, got <Malformed number literal: No digits after prefix>",
     );
     test("0b101010", "42 (dimensionless)");
     test("0o10lux", "8 lux (illuminance)");
+    test("0b0.1", "0.5 (dimensionless)");
+    test("0b0.01", "0.25 (dimensionless)");
+    test("0xc3.5 to hex", "0xc3.5 (dimensionless)");
+    test("0xcp100 to sci hex", "0xc.0p100 (dimensionless)");
+    test("1e100 to base 36", "approx. 36r2.hqbczu&64 (dimensionless)");
 }
 
 #[test]
@@ -568,6 +572,11 @@ fn test_digits() {
         "approx. 7.11801620446533345187845043255947530269622802734375 (dimensionless)",
     );
     test("1/7 -> digits 50", "0.[142857]... (dimensionless)");
+    test("1/7 -> digits 1.5", "`digits N` must be an integer");
+    test(
+        "1/7 -> digits 100000000000000000000",
+        "`digits N` value must be positive and reasonably sized",
+    );
     test("trillion / 7", "1.[428571]...e11 (dimensionless)");
     test(
         "trillion / 7 to digits",
@@ -645,7 +654,10 @@ fn test_gb_is_gigabytes() {
 
 #[test]
 fn test_missing_base() {
-    test("3 -> base", "Expected decimal base, got eof");
+    test(
+        "3 -> base",
+        "`base` must be followed by an integer, got eof",
+    );
 }
 
 #[test]
@@ -817,15 +829,15 @@ fn test_extra_operators() {
     test("3 meters << 4", "48 meter (length)");
     test(
         "0xf78d286b099b xor 0x500431f2abf4 to digits hex",
-        "a7891999a26f (dimensionless)",
+        "0xa7891999a26f (dimensionless)",
     );
     test(
         "0xf78d286b099b and 0x500431f2abf4 to digits hex",
-        "500420620990 (dimensionless)",
+        "0x500420620990 (dimensionless)",
     );
     test(
         "0xf78d286b099b or 0x500431f2abf4 to digits hex",
-        "f78d39fbabff (dimensionless)",
+        "0xf78d39fbabff (dimensionless)",
     );
     test("12 meter mod 16 second", "Arguments to `mod` must have matching dimensionality: <12 meter (length)> mod <16 second (time)>");
     test(

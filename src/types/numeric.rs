@@ -3,6 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::output::{Digits, NumericParts};
+use crate::parsing::numeric_literal::NumericLiteral;
 use crate::types::{BigInt, BigRat};
 use alloc::borrow::ToOwned;
 use alloc::format;
@@ -152,6 +153,22 @@ impl Numeric {
         };
         let num = &BigRat::ratio(&num, &BigInt::one()) + &frac;
         Ok(Numeric::Rational(&num * &exp))
+    }
+
+    pub fn from_literal(literal: &NumericLiteral) -> Result<Numeric, String> {
+        if literal.digits.is_empty() {
+            return Err("Literal has no digits".to_owned());
+        }
+
+        let Ok(mantissa) = BigInt::from_str_radix(&literal.digits, literal.base as u32) else {
+            return Err("Literal contained invalid digits".to_owned());
+        };
+        let mantissa = BigRat::from(mantissa);
+        let exponent = literal.exponent - (literal.radix as i32);
+        let base = BigRat::from(literal.base as i64);
+        let multiplier = base.pow(exponent);
+        let ratio = &mantissa * &multiplier;
+        Ok(Numeric::Rational(ratio))
     }
 
     /// Returns (is_exact, repr).
@@ -358,49 +375,49 @@ mod tests {
     fn test_base2() {
         assert_eq!(
             Numeric::from_frac(1, 1).to_string(2, Digits::Default),
-            (true, "1".to_owned())
+            (true, "0b1".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(2, 1).to_string(2, Digits::Default),
-            (true, "10".to_owned())
+            (true, "0b10".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(3, 1).to_string(2, Digits::Default),
-            (true, "11".to_owned())
+            (true, "0b11".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1, 2).to_string(2, Digits::Default),
-            (true, "0.1".to_owned())
+            (true, "0b0.1".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1, 3).to_string(2, Digits::Default),
-            (true, "0.[01]...".to_owned())
+            (true, "0b0.[01]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1, 5).to_string(2, Digits::Default),
-            (true, "0.[0011]...".to_owned())
+            (true, "0b0.[0011]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1, 7).to_string(2, Digits::Default),
-            (true, "0.[001]...".to_owned())
+            (true, "0b0.[001]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1, 9).to_string(2, Digits::Default),
-            (true, "0.[000111]...".to_owned())
+            (true, "0b0.[000111]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(1000, 3).to_string(2, Digits::Default),
-            (true, "101001101.[01]...".to_owned())
+            (true, "0b101001101.[01]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(-1000, 3).to_string(2, Digits::Default),
-            (true, "-101001101.[01]...".to_owned())
+            (true, "-0b101001101.[01]...".to_owned())
         );
         assert_eq!(
             Numeric::from_frac(-1_000_000_000_000_000i64, 1).to_string(2, Digits::Default),
             (
                 true,
-                "-11100011010111111010100100110001101000000000000000".to_owned()
+                "-0b11100011010111111010100100110001101000000000000000".to_owned()
             )
         );
     }

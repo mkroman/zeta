@@ -31,19 +31,19 @@ fn check_simple() {
                 "left": {
                     "type": "const",
                     "value": {
-                        "numer": "1",
-                        "denom": "1",
-                        "exactValue": "1",
-                        "approxValue": null
+                        "digits": "1",
+                        "radix": 0,
+                        "exponent": 0,
+                        "base": 10
                     },
                 },
                 "right": {
                     "type": "const",
                     "value": {
-                        "numer": "2",
-                        "denom": "1",
-                        "exactValue": "2",
-                        "approxValue": null
+                        "digits": "2",
+                        "radix": 0,
+                        "exponent": 0,
+                        "base": 10
                     },
                 },
             }

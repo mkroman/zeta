@@ -170,7 +170,7 @@ impl Resolver {
 
 fn eval_prefix(prefixes: &BTreeMap<String, Numeric>, expr: &Expr) -> Result<Numeric, String> {
     match expr {
-        Expr::Const { ref value } => Ok(value.clone()),
+        Expr::Const { ref value } => Numeric::from_literal(value),
         Expr::Unit { name: ref other } => {
             if let Some(value) = prefixes.get(other).cloned() {
                 Ok(value)
@@ -226,7 +226,7 @@ fn eval_quantity(
                 Err(format!("No quantity or base unit named {}", name))
             }
         }
-        Expr::Const { ref value } if *value == Numeric::one() => Ok(Dimensionality::default()),
+        Expr::Const { ref value } if value.as_integer() == Some(1) => Ok(Dimensionality::default()),
         Expr::Mul { ref exprs } => {
             exprs
                 .iter()
@@ -254,19 +254,19 @@ fn eval_quantity(
             match **right {
                 Expr::Const { ref value } => {
                     let value = value
-                        .to_int()
+                        .as_integer()
                         .ok_or_else(|| "RHS of `^` is too big".to_string())?;
-                    Ok(left.pow(value))
+                    Ok(left.pow(value as i64))
                 }
                 Expr::UnaryOp(UnaryOpExpr {
                     op: UnaryOpType::Negative,
                     ref expr,
                 }) => {
                     if let Expr::Const { ref value } = **expr {
-                        let value = -value
-                            .to_int()
+                        let value = value
+                            .as_integer()
                             .ok_or_else(|| "RHS of `^` is too big".to_string())?;
-                        Ok(left.pow(value))
+                        Ok(left.pow(-(value as i64)))
                     } else {
                         Err(format!("RHS of `^` must be a constant: {expr}"))
                     }

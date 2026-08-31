@@ -7,4 +7,5 @@
 
 pub mod datetime;
 pub mod formula;
+pub mod numeric_literal;
 pub mod text_query;

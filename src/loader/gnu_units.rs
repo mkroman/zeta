@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use crate::ast::*;
-use crate::types::Numeric;
+use crate::parsing::numeric_literal::NumericLiteral;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -20,7 +20,7 @@ pub enum Token {
     Newline,
     Doc(String),
     Ident(String),
-    Number(String, Option<String>, Option<String>),
+    Numeric(NumericLiteral),
     LPar,
     RPar,
     Bang,
@@ -116,30 +116,27 @@ impl<'a> Iterator for TokenIterator<'a> {
                 Token::Newline
             }
             x @ '0'..='9' | x @ '.' => {
-                let mut integer = String::new();
-                let mut frac = None;
-                let mut exp = None;
+                let mut digits = String::new();
+                let mut radix = 0;
+                let mut exponent = 0;
 
                 // integer component
                 if x != '.' {
-                    integer.push(x);
+                    digits.push(x);
                     while let Some('0'..='9') = self.0.peek().cloned() {
-                        integer.push(self.0.next().unwrap());
+                        digits.push(self.0.next().unwrap());
                     }
                 } else {
-                    integer.push('0');
+                    digits.push('0');
                 }
                 // fractional component
                 if x == '.' || Some('.') == self.0.peek().cloned() {
-                    let mut buf = String::new();
                     if x != '.' {
                         self.0.next();
                     }
                     while let Some('0'..='9') = self.0.peek().cloned() {
-                        buf.push(self.0.next().unwrap());
-                    }
-                    if !buf.is_empty() {
-                        frac = Some(buf)
+                        digits.push(self.0.next().unwrap());
+                        radix += 1;
                     }
                 }
                 // exponent
@@ -160,11 +157,19 @@ impl<'a> Iterator for TokenIterator<'a> {
                     while let Some('0'..='9') = self.0.peek().cloned() {
                         buf.push(self.0.next().unwrap());
                     }
-                    if !buf.is_empty() {
-                        exp = Some(buf)
+                    match i32::from_str_radix(&buf, 10) {
+                        Ok(value) => exponent = value,
+                        Err(err) => {
+                            return Some(Token::Error(format!("Invalid number exponent: {err}")))
+                        }
                     }
                 }
-                Token::Number(integer, frac, exp)
+                Token::Numeric(NumericLiteral {
+                    digits,
+                    radix,
+                    exponent,
+                    base: 10,
+                })
             }
             '"' => {
                 let mut buf = String::new();
@@ -216,16 +221,10 @@ fn parse_term(iter: &mut Iter<'_>) -> Expr {
             }
             _ => Expr::new_unit(name),
         },
-        Token::Number(num, frac, exp) => Numeric::from_parts(
-            &*num,
-            frac.as_ref().map(|x| &**x),
-            exp.as_ref().map(|x| &**x),
-        )
-        .map(Expr::new_const)
-        .unwrap_or_else(Expr::new_error),
+        Token::Numeric(lit) => Expr::new_const(lit),
         Token::Plus => Expr::new_plus(parse_term(iter)),
         Token::Dash => Expr::new_negate(parse_term(iter)),
-        Token::Slash => Expr::new_frac(Expr::new_const(Numeric::one()), parse_term(iter)),
+        Token::Slash => Expr::new_frac(Expr::new_const(NumericLiteral::one()), parse_term(iter)),
         Token::LPar => {
             let res = parse_expr(iter);
             match iter.next().unwrap() {
@@ -504,7 +503,7 @@ pub fn parse(iter: &mut Iter<'_>) -> (Defs, Vec<String>) {
                                     props.push(Property {
                                         output_name: name.clone(),
                                         name,
-                                        input: ExprString(Expr::new_const(Numeric::one())),
+                                        input: ExprString(Expr::new_const(NumericLiteral::one())),
                                         input_name,
                                         output: ExprString(output),
                                         doc: prop_doc.take(),

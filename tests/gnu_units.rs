@@ -4,7 +4,7 @@
 
 use rink_core::ast::{Def, DefEntry, Defs, Expr, UnaryOpExpr, UnaryOpType};
 use rink_core::loader::gnu_units::{parse, parse_expr, tokens, Token, TokenIterator};
-use rink_core::types::{BigRat, Numeric};
+use rink_core::parsing::numeric_literal::NumericLiteral;
 use std::rc::Rc;
 
 fn do_parse_expr(s: &str) -> Expr {
@@ -59,7 +59,7 @@ fn test_escapes() {
     assert_eq!(
         do_parse_expr("\\\r\n1"),
         Expr::Const {
-            value: Numeric::from(1)
+            value: NumericLiteral::from(1)
         }
     );
     assert_eq!(
@@ -81,7 +81,7 @@ fn test_float_leading_dot() {
     assert_eq!(
         do_parse_expr(".123"),
         Expr::Const {
-            value: Numeric::Rational(BigRat::small_ratio(123, 1000))
+            value: NumericLiteral::from_str("0.123").unwrap()
         }
     );
 }
@@ -162,7 +162,7 @@ fn test_invalid() {
     let (defs, errors) = do_parse("4");
     assert_eq!(
         errors,
-        vec!["Expected definition on line 1, got Number(\"4\", None, None)"]
+        vec!["Expected definition on line 1, got Numeric(NumericLiteral { digits: \"4\", radix: 0, exponent: 0, base: 10 })"]
     );
     assert_eq!(defs.defs, vec![]);
 }
@@ -184,7 +184,7 @@ fn test_substances() {
     );
     assert_eq!(
         errors,
-        vec!["Expected property input name, got Number(\"4\", None, None)"]
+        vec!["Expected property input name, got Numeric(NumericLiteral { digits: \"4\", radix: 0, exponent: 0, base: 10 })"]
     );
 }
 
@@ -213,20 +213,22 @@ fn test_tokenize_newlines() {
 
 #[test]
 fn test_tokenize_numbers() {
-    let mut iter = TokenIterator::new("1.0\n1e5\n1e+5\n1e-4\n1.").peekable();
+    let mut iter = TokenIterator::new("1.0\n1e5\n1e+5\n1e-4\n1.\n0.997").peekable();
     let res = tokens(&mut iter);
     assert_eq!(
         res,
         vec![
-            Token::Number("1".into(), Some("0".into()), None),
+            Token::Numeric(NumericLiteral::from_str("1.0").unwrap()),
             Token::Newline,
-            Token::Number("1".into(), None, Some("5".into())),
+            Token::Numeric(NumericLiteral::from_str("1e5").unwrap()),
             Token::Newline,
-            Token::Number("1".into(), None, Some("5".into())),
+            Token::Numeric(NumericLiteral::from_str("1e5").unwrap()),
             Token::Newline,
-            Token::Number("1".into(), None, Some("-4".into())),
+            Token::Numeric(NumericLiteral::from_str("1e-4").unwrap()),
             Token::Newline,
-            Token::Number("1".into(), None, None)
+            Token::Numeric(NumericLiteral::one()),
+            Token::Newline,
+            Token::Numeric(NumericLiteral::from_str("0.997").unwrap()),
         ]
     );
 }

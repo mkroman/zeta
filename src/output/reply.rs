@@ -5,7 +5,6 @@
 use super::fmt::{flat_join, join, Span, TokenFmt};
 use super::{DocString, NumberParts};
 use crate::ast::{Expr, Precedence, UnaryOpType};
-use crate::output::Digits;
 use crate::runtime::MissingDeps;
 use crate::types::DateTime;
 use alloc::borrow::ToOwned;
@@ -200,8 +199,7 @@ impl ExprReply {
                 Expr::Unit { ref name } => parts.push(ExprParts::Unit { name: name.clone() }),
                 Expr::Quote { ref string } => literal!(format!("'{}'", string)),
                 Expr::Const { ref value } => {
-                    let (_exact, val) = value.to_string(10, Digits::Default);
-                    literal!(val)
+                    literal!(value.to_string())
                 }
                 Expr::Date { .. } => literal!("NYI: date expr to expr parts"),
                 Expr::Mul { ref exprs } => {

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::output::fmt::{Span, TokenFmt};
+use crate::parsing::numeric_literal::NumericLiteral;
 use alloc::borrow::ToOwned;
 use alloc::boxed::Box;
 use alloc::string::String;
@@ -17,7 +18,7 @@ use serde_derive::Serialize;
 pub enum Expr {
     Unit { name: String },
     Quote { string: String },
-    Const { value: Numeric },
+    Const { value: NumericLiteral },
     Date { tokens: Vec<DateToken> },
     BinOp(BinOpExpr),
     UnaryOp(UnaryOpExpr),
@@ -28,7 +29,7 @@ pub enum Expr {
 }
 
 impl Expr {
-    pub fn new_const(value: Numeric) -> Expr {
+    pub fn new_const(value: NumericLiteral) -> Expr {
         Expr::Const { value }
     }
 
@@ -208,10 +209,7 @@ fn to_spans_impl<'a>(out: &mut Vec<Span<'a>>, expr: &'a Expr, prec: Precedence) 
     match *expr {
         Expr::Unit { ref name } => out.push(Span::unit(name)),
         Expr::Quote { ref string } => out.push(Span::unit(format!("'{}'", string))),
-        Expr::Const { ref value } => {
-            let (_exact, val) = value.to_string(10, Digits::Default);
-            out.push(Span::number(format!("{}", val)))
-        }
+        Expr::Const { ref value } => out.push(Span::number(format!("{}", value))),
         Expr::Date { ref tokens } => {
             let mut res = String::new();
             res.push('#');
