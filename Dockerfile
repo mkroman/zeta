@@ -3,7 +3,7 @@
 ARG RUST_VERSION=1.100-bookworm
 
 # Official mise image, pinned by digest so the tool bootstrap is reproducible.
-FROM ghcr.io/jdx/mise:2026.11.16@sha256:73f5e8ef98aa76ca8442309cbb301100372d9f187c3643a737138ca8601dfacf AS mise
+FROM ghcr.io/jdx/mise:2026.12.0@sha256:ba22384217d0fd1272aa780aa2b227fb5d08478b1cdf3e9bc4a6558cd4fc3263 AS mise
 
 # Base layer with build tools
 FROM rust:${RUST_VERSION} AS chef
