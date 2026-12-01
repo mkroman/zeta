@@ -1,6 +1,6 @@
 //! Page metadata extraction.
 //!
-//! Fetches a page through the portcullis sidecar, tokenizes the returned body with a push-based
+//! Fetches a page through the portcullis sidecar, tokenizes the returned prefix with a push-based
 //! HTML tokenizer, and captures the title and OpenGraph metadata of the document head. The sink
 //! stops capturing as soon as the head has ended.
 //!

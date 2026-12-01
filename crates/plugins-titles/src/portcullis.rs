@@ -5,6 +5,10 @@
 //! URL, status, content type, clearance state, anti-bot attribution and body; the body is
 //! decoded as UTF-8 and capped at two mebibytes by the sidecar.
 //!
+//! The client asks for a document-head-sized prefix ([`MAX_BODY`]). The sidecar stops reading the
+//! origin once the prefix is buffered and drops the rest, so the first title or OpenGraph datum
+//! does not wait for the whole page.
+//!
 //! The client uses the shared HTTP client, so the request is asynchronous and its connection
 //! is pooled with the bot's other API traffic. It deliberately does not build a browser-
 //! emulated client of its own: the sidecar is the identity that talks to the origin.
@@ -21,6 +25,12 @@ use zeta_http::reqwest;
 
 /// The default base URL of the portcullis sidecar.
 pub(crate) const DEFAULT_URL: &str = "http://127.0.0.1:7331";
+
+/// How much of the origin body the sidecar relays.
+///
+/// Enough for the document head of a normal page; the sidecar stops reading the origin at this
+/// bound, so a large page does not delay the title.
+pub(crate) const MAX_BODY: usize = 128 * 1024;
 
 /// Parses `input` as the sidecar's base URL and resolves its `/fetch` endpoint.
 ///
@@ -45,7 +55,7 @@ pub(crate) fn endpoint_url(input: &str) -> Result<Url, url::ParseError> {
 pub(crate) struct Fetched {
     /// The origin's final status.
     pub(crate) status: u16,
-    /// The origin's body, decoded as UTF-8 and capped by the sidecar.
+    /// The origin body prefix, decoded as UTF-8 and bounded by the sidecar.
     pub(crate) body: String,
     /// The origin URL after redirects; unread because replies are labelled with the posted URL.
     #[allow(dead_code)]
@@ -90,11 +100,12 @@ impl Client {
     /// Returns an [`ApiError`] if the sidecar cannot be reached, answers with a non-success
     /// status, or its reply cannot be parsed.
     pub(crate) async fn fetch(&self, url: &Url) -> Result<Fetched, ApiError> {
+        let max_body = MAX_BODY.to_string();
         let request = self
             .http
             .get(self.endpoint.clone())
             .timeout(self.timeout)
-            .query(&[("url", url.as_str())]);
+            .query(&[("url", url.as_str()), ("max_body", max_body.as_str())]);
 
         http::get_json(request).await
     }
@@ -122,7 +133,7 @@ mod tests {
         matchers::{method, path, query_param},
     };
 
-    use super::{Client, endpoint_url};
+    use super::{Client, MAX_BODY, endpoint_url};
 
     /// Builds a client against `server`'s `/fetch` endpoint.
     fn client(server: &MockServer) -> Client {
@@ -163,6 +174,7 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/fetch"))
             .and(query_param("url", "https://example.com/a?b=c&d=e"))
+            .and(query_param("max_body", MAX_BODY.to_string()))
             .respond_with(ResponseTemplate::new(200).set_body_string(
                 r#"{
                     "url": "https://example.com/a?b=c&d=e",

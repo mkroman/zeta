@@ -3,8 +3,9 @@
 //! Monitors messages for HTTP(s) URLs — including the `ttp`/`ttps` variants that are missing
 //! their leading `h` — fetches each page through the local portcullis sidecar, and posts its
 //! title and OpenGraph metadata to the channel. The sidecar presents the measured Firefox
-//! transport and solves the challenges of bot-protected sites; the plugin tokenizes the
-//! returned document head.
+//! transport and solves the challenges of bot-protected sites; the plugin asks for a
+//! document-head-sized prefix and tokenizes that, so the first title does not wait for the whole
+//! page.
 //!
 //! Response bodies are decoded as UTF-8 by the sidecar; byte sequences that are not valid
 //! UTF-8 — including entire pages served in another encoding, e.g. ISO-8859-1 — are decoded

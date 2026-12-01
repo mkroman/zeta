@@ -13,7 +13,7 @@ use zeta_test_support::wiremock::{
 
 use super::PageMetadata;
 use super::fetch::{extract, fetch_metadata};
-use crate::portcullis::{Client, endpoint_url};
+use crate::portcullis::{Client, MAX_BODY, endpoint_url};
 
 /// Tokenizes `html` and returns the captured metadata.
 fn parse_metadata(html: &str) -> PageMetadata {
@@ -140,6 +140,7 @@ async fn fetches_and_extracts_metadata_through_the_sidecar() {
     Mock::given(method("GET"))
         .and(path("/fetch"))
         .and(query_param("url", "https://maero.dk/notes"))
+        .and(query_param("max_body", MAX_BODY.to_string()))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "url": "https://maero.dk/notes",
             "status": 200,
@@ -166,6 +167,7 @@ async fn reports_an_unsuccessful_origin_status() {
 
     Mock::given(method("GET"))
         .and(path("/fetch"))
+        .and(query_param("max_body", MAX_BODY.to_string()))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "url": "https://maero.dk/notes",
             "status": 403,
@@ -191,6 +193,7 @@ async fn reports_a_sidecar_error_status() {
 
     Mock::given(method("GET"))
         .and(path("/fetch"))
+        .and(query_param("max_body", MAX_BODY.to_string()))
         .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
         .mount(&server)
         .await;

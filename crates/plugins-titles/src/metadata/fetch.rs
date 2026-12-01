@@ -1,8 +1,8 @@
 //! Page fetch through the portcullis sidecar and document-head extraction.
 //!
-//! The sidecar returns the origin's body as one UTF-8 string (capped at two mebibytes), so the
-//! response no longer needs a streaming channel: the request is asynchronous, and only the
-//! tokenizer runs on the blocking pool because `html5ever`'s parser is synchronous CPU work.
+//! The sidecar returns the origin body's document-head prefix as one UTF-8 string, so the request
+//! is asynchronous and the tokenizer never waits for the rest of the page. Only the tokenizer
+//! runs on the blocking pool because `html5ever`'s parser is synchronous CPU work.
 
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{BufferQueue, Tokenizer, TokenizerOpts};
