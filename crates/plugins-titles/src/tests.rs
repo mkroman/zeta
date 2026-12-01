@@ -17,13 +17,15 @@ use super::fetch::{
 };
 use super::*;
 
-/// Starts a minimal HTTP server that answers each request after `delay`, returning its
+/// Starts a minimal sidecar server that answers each request after `delay`, returning its
 /// address, the most connections it ever had open at once, and the number it answered.
 ///
 /// A connection counts as open from the moment it is accepted until its response is started,
 /// so two fetches that overlap show up as two open connections; answering the request is no
 /// longer part of the overlap window.
-async fn delayed_page_server(delay: Duration) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+async fn delayed_sidecar_server(
+    delay: Duration,
+) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind the test server");
@@ -56,9 +58,17 @@ async fn delayed_page_server(delay: Duration) -> (SocketAddr, Arc<AtomicUsize>, 
                     // permit, so a fetch that starts next never overlaps this one.
                     open.fetch_sub(1, Ordering::SeqCst);
 
-                    let body = "<html><head><title>Hello</title></head></html>";
+                    let body = serde_json::json!({
+                        "url": "https://example.com/",
+                        "status": 200,
+                        "content_type": "text/html",
+                        "cleared": false,
+                        "blocked_by": null,
+                        "body": "<html><head><title>Hello</title></head></html>",
+                    })
+                    .to_string();
                     let response = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                         body.len()
                     );
 
@@ -137,14 +147,18 @@ async fn caches_the_catalog_on_load() {
 #[tokio::test]
 async fn bounds_concurrent_fetches() {
     let ctx = zeta_test_support::test_context();
-    let mut titles = Titles::new(&ctx, &Settings::default()).expect("titles plugin builds");
+
+    let (address, most_open, answered) = delayed_sidecar_server(Duration::from_millis(300)).await;
+    let settings = Settings {
+        portcullis_url: format!("http://{address}"),
+        ..Settings::default()
+    };
+    let mut titles = Titles::new(&ctx, &settings).expect("titles plugin builds");
 
     // One permit: a second fetch may only start once the first one is done.
     titles.fetches = Arc::new(Semaphore::new(1));
 
     let client = zeta_test_support::mock_client().await;
-
-    let (address, most_open, answered) = delayed_page_server(Duration::from_millis(300)).await;
 
     let urls = ["/one", "/two"]
         .map(|path| Arc::new(Url::parse(&format!("http://{address}{path}")).expect("valid url")));
@@ -324,19 +338,33 @@ settings_tests! {
     settings,
     default: {
         assert_empty!(settings.ignored_hosts);
-        assert_eq!(settings.max_redirects, 3);
+        assert_eq!(settings.portcullis_url, "http://127.0.0.1:7331");
+        assert_eq!(settings.portcullis_timeout, Duration::from_mins(2));
         assert_eq!(settings.max_message_length, 400);
         assert_eq!(settings.max_description_length, 200);
     }
     deserialize: {
         "ignored_hosts": ["example.com"],
-        "max_redirects": 1,
+        "portcullis_url": "http://127.0.0.1:9000",
+        "portcullis_timeout": "90s",
         "max_message_length": 100,
         "max_description_length": 50,
     } assert: {
         assert_eq!(settings.ignored_hosts, ["example.com"]);
-        assert_eq!(settings.max_redirects, 1);
+        assert_eq!(settings.portcullis_url, "http://127.0.0.1:9000");
+        assert_eq!(settings.portcullis_timeout, Duration::from_secs(90));
         assert_eq!(settings.max_message_length, 100);
         assert_eq!(settings.max_description_length, 50);
     }
+}
+
+#[tokio::test]
+async fn rejects_an_invalid_portcullis_url() {
+    let ctx = zeta_test_support::test_context();
+    let settings = Settings {
+        portcullis_url: "not a url".to_owned(),
+        ..Settings::default()
+    };
+
+    assert!(Titles::new(&ctx, &settings).is_err());
 }

@@ -1,34 +1,35 @@
 //! Posts the title and OpenGraph metadata of every linked page.
 //!
 //! Monitors messages for HTTP(s) URLs — including the `ttp`/`ttps` variants that are missing
-//! their leading `h` — fetches each page, and posts its title and OpenGraph metadata to the
-//! channel. Responses are streamed through a push-based HTML tokenizer and the download is
-//! aborted as soon as the document head has been received.
+//! their leading `h` — fetches each page through the local portcullis sidecar, and posts its
+//! title and OpenGraph metadata to the channel. The sidecar presents the measured Firefox
+//! transport and solves the challenges of bot-protected sites; the plugin asks for a
+//! document-head-sized prefix and tokenizes that, so the first title does not wait for the whole
+//! page.
 //!
-//! Response bodies are decoded as UTF-8; byte sequences that are not valid UTF-8 — including
-//! entire pages served in another encoding, e.g. ISO-8859-1 — are decoded lossily.
+//! Response bodies are decoded as UTF-8 by the sidecar; byte sequences that are not valid
+//! UTF-8 — including entire pages served in another encoding, e.g. ISO-8859-1 — are decoded
+//! lossily.
 //!
 //! The implementation is split by concern: `fetch` filters the posted URLs and schedules the
-//! fetches, `format` renders the reply, and `metadata` extracts the metadata of the document
-//! head.
+//! fetches, `format` renders the reply, `metadata` extracts the metadata of the document head,
+//! and `portcullis` calls the sidecar.
 
 mod fetch;
 mod format;
 mod metadata;
+mod portcullis;
 #[cfg(test)]
 mod tests;
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::Semaphore;
 use tracing::{debug, warn};
 
-use zeta_http as http;
-use zeta_http::WreqError;
-use zeta_http::wreq;
-use zeta_http::wreq::redirect::Policy;
 use zeta_plugin::irc::{plain_reply, send_reply};
 use zeta_plugin::{Client, Context, PluginCatalog, UrlEvent, ZetaError, plugin, plugin_err};
 use zeta_url::RedactedUrlRef;
@@ -48,8 +49,14 @@ pub struct Settings {
     /// any configuration, including hosts of plugins added after this configuration was
     /// written.
     pub ignored_hosts: Vec<String>,
-    /// The maximum number of redirects to follow.
-    pub max_redirects: usize,
+    /// The base URL of the portcullis sidecar that fetches pages.
+    ///
+    /// The sidecar must be reachable at this address; it presents the measured Firefox
+    /// transport and runs the challenge scripts of bot-protected pages.
+    pub portcullis_url: String,
+    /// How long one page fetch may take, including a challenge solve.
+    #[serde(with = "humantime_serde")]
+    pub portcullis_timeout: Duration,
     /// The maximum length of a posted message, in characters.
     pub max_message_length: usize,
     /// The maximum length of a posted description, in characters.
@@ -60,7 +67,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             ignored_hosts: Vec::new(),
-            max_redirects: 3,
+            portcullis_url: portcullis::DEFAULT_URL.to_string(),
+            portcullis_timeout: Duration::from_mins(2),
             max_message_length: 400,
             max_description_length: 200,
         }
@@ -69,15 +77,14 @@ impl Default for Settings {
 
 /// Titles plugin.
 ///
-/// Fetches pages posted as URLs in a channel and posts their title and OpenGraph metadata as
-/// soon as the document head has been received.
+/// Fetches pages posted as URLs in a channel and posts their title and OpenGraph metadata once
+/// the document head has been tokenized.
 ///
-/// Pages are fetched with a client that emulates a modern browser down to its TLS and HTTP/2
-/// fingerprints — aggressively bot-protected sites reject plain HTTP clients regardless of the
-/// request headers they carry.
+/// Pages are fetched through the local portcullis sidecar, which presents the measured Firefox
+/// transport and runs the challenge scripts of bot-protected sites.
 pub struct Titles {
-    /// The HTTP client used for fetching pages.
-    client: wreq::Client,
+    /// The sidecar client used for fetching pages.
+    portcullis: portcullis::Client,
     /// The plugin settings used when processing URLs.
     ///
     /// Shared rather than cloned per URL: posted URLs are frequent and the settings carry the
@@ -96,12 +103,13 @@ pub struct Titles {
     fetches: Arc<Semaphore>,
 }
 
-// Manual implementation: the browser-emulated HTTP client is opaque, so it is summarized by
-// the settings, the cached catalog size, and the remaining fetch permits.
+// Manual implementation: the sidecar client is opaque, so it is summarized by the settings, the
+// cached catalog size, and the remaining fetch permits.
 impl fmt::Debug for Titles {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Titles")
             .field("settings", &self.settings)
+            .field("portcullis", &self.portcullis)
             .field(
                 "catalog_entries",
                 &self
@@ -117,15 +125,12 @@ impl fmt::Debug for Titles {
 #[plugin(name = "titles", settings = Settings, urls(any))]
 impl Titles {
     fn new(ctx: &Context, settings: &Settings) -> Result<Self, ZetaError> {
-        let client = http::emulated::builder(Some(&ctx.config().http().user_agent))
-            .map_err(plugin_err)?
-            .redirect(Policy::limited(settings.max_redirects))
-            .timeout(ctx.config().http().timeout)
-            .build()
-            .map_err(|error| plugin_err(WreqError::from(error)))?;
+        let endpoint = portcullis::endpoint_url(&settings.portcullis_url).map_err(plugin_err)?;
+        let portcullis =
+            portcullis::Client::new(ctx.http().clone(), settings.portcullis_timeout, endpoint);
 
         Ok(Self {
-            client,
+            portcullis,
             settings: Arc::new(settings.clone()),
             catalog: OnceLock::new(),
             fetches: Arc::new(Semaphore::new(FETCH_CONCURRENCY)),

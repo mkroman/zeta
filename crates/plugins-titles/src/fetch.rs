@@ -59,7 +59,7 @@ impl Titles {
     /// The caller waits for one of [`FETCH_CONCURRENCY`] permits before the task is spawned, so
     /// a burst of URLs queues in the handler instead of spawning an unbounded number of tasks.
     pub(super) async fn process_url(&self, url: Arc<Url>, channel: &str, client: &Client) {
-        let http_client = self.client.clone();
+        let portcullis = self.portcullis.clone();
         let settings = Arc::clone(&self.settings);
 
         plugins_shared::spawn_reply_task!(
@@ -69,7 +69,7 @@ impl Titles {
             "titles.fetch",
             &url,
             move |sender, channel| async move {
-                let metadata = match fetch_metadata(&http_client, &url).await {
+                let metadata = match fetch_metadata(&portcullis, &url).await {
                     Ok(metadata) => metadata,
                     Err(error) => {
                         warn!(

@@ -1,30 +1,32 @@
-//! Tests for the page metadata extraction: the token sink, chunk decoding and the fixture.
+//! Tests for the page metadata extraction: the token sink, the sidecar round trip and the
+//! fixture.
 
-use html5ever::tendril::StrTendril;
-use html5ever::tokenizer::{BufferQueue, Tokenizer, TokenizerOpts};
+use std::time::Duration;
+
+use url::Url;
+
+use zeta_http::HttpConfig;
+use zeta_test_support::wiremock::{
+    Mock, MockServer, ResponseTemplate,
+    matchers::{body_json, method, path},
+};
 
 use super::PageMetadata;
-use super::fetch::decode_chunk;
-use super::sink::HeadSink;
+use super::fetch::{extract, fetch_metadata};
+use crate::portcullis::{Client, MAX_BODY, endpoint_url};
 
-/// Tokenizes `html` in a single chunk and returns the captured metadata.
+/// Tokenizes `html` and returns the captured metadata.
 fn parse_metadata(html: &str) -> PageMetadata {
-    parse_metadata_chunked(html, usize::MAX)
+    extract(html)
 }
 
-/// Tokenizes `html` in chunks of `chunk_size` characters and returns the captured metadata.
-fn parse_metadata_chunked(html: &str, chunk_size: usize) -> PageMetadata {
-    let tokenizer = Tokenizer::new(HeadSink::new(), TokenizerOpts::default());
-    let queue = BufferQueue::default();
-    let chars: Vec<char> = html.chars().collect();
-
-    for chunk in chars.chunks(chunk_size.max(1)) {
-        let text: String = chunk.iter().collect();
-        queue.push_back(StrTendril::from_slice(&text));
-        let _ = tokenizer.feed(&queue);
-    }
-
-    tokenizer.sink.into_metadata()
+/// Builds a client against `server`'s `/fetch` endpoint.
+fn client(server: &MockServer) -> Client {
+    Client::new(
+        zeta_http::build_client(&HttpConfig::default()),
+        Duration::from_secs(30),
+        endpoint_url(&server.uri()).expect("the mock server URI is a base URL"),
+    )
 }
 
 #[test]
@@ -116,42 +118,6 @@ fn stops_at_the_end_of_head() {
 }
 
 #[test]
-fn captures_title_across_chunks() {
-    let html = r#"<head><title>Fish &amp; Chips</title><meta property="og:description" content="A description"></head>"#;
-
-    for chunk_size in [1, 2, 3, 5, 7, 11, 64] {
-        let metadata = parse_metadata_chunked(html, chunk_size);
-
-        assert_eq!(metadata.title.as_deref(), Some("Fish & Chips"));
-        assert_eq!(
-            metadata.description.as_deref(),
-            Some("A description"),
-            "chunk size {chunk_size}"
-        );
-    }
-}
-
-#[test]
-fn carries_split_utf8_sequences_across_chunks() {
-    let bytes = "a—b".as_bytes(); // em-dash is three bytes
-    let mut pending = Vec::new();
-
-    assert_eq!(decode_chunk(&mut pending, &bytes[..2]), "a");
-    assert_eq!(decode_chunk(&mut pending, &bytes[2..]), "—b");
-    assert_eq!(pending, Vec::<u8>::new());
-}
-
-#[test]
-fn replaces_invalid_sequences() {
-    let mut pending = Vec::new();
-
-    assert_eq!(decode_chunk(&mut pending, &[0xFF, b'a']), "\u{fffd}a");
-    assert_eq!(decode_chunk(&mut pending, b"b"), "b");
-    assert_eq!(decode_chunk(&mut pending, "æ".as_bytes()), "æ");
-    assert_eq!(pending, Vec::<u8>::new());
-}
-
-#[test]
 fn parses_the_fixture() {
     let html = zeta_test_support::fixture!("titles/page.html");
 
@@ -164,10 +130,89 @@ fn parses_the_fixture() {
         Some("Notes from the \"field\"")
     );
     assert_eq!(metadata.description.as_deref(), Some("A & B"));
+}
 
-    let chunked = parse_metadata_chunked(&html, 7);
-    assert_eq!(chunked.title, metadata.title);
-    assert_eq!(chunked.site_name, metadata.site_name);
-    assert_eq!(chunked.og_title, metadata.og_title);
-    assert_eq!(chunked.description, metadata.description);
+#[tokio::test]
+async fn fetches_and_extracts_metadata_through_the_sidecar() {
+    let server = MockServer::start().await;
+    let html = zeta_test_support::fixture!("titles/page.html");
+
+    Mock::given(method("POST"))
+        .and(path("/fetch"))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "status": 200,
+            "content_type": "text/html",
+            "cleared": false,
+            "blocked_by": null,
+            "body": html,
+        })))
+        .mount(&server)
+        .await;
+
+    let url = Url::parse("https://maero.dk/notes").expect("a URL");
+    let metadata = fetch_metadata(&client(&server), &url)
+        .await
+        .expect("the fixture metadata");
+
+    assert_eq!(metadata.title.as_deref(), Some("Maero — Notes"));
+    assert_eq!(metadata.site_name.as_deref(), Some("Maero"));
+}
+
+#[tokio::test]
+async fn reports_an_unsuccessful_origin_status() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/fetch"))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "status": 403,
+            "content_type": "text/html",
+            "cleared": false,
+            "blocked_by": "cloudflare",
+            "body": "<html><head><title>Just a moment...</title></head></html>",
+        })))
+        .mount(&server)
+        .await;
+
+    let url = Url::parse("https://maero.dk/notes").expect("a URL");
+    let error = fetch_metadata(&client(&server), &url)
+        .await
+        .expect_err("a 403 is not a page");
+
+    assert_eq!(
+        error.to_string(),
+        "request failed with status 403 Forbidden"
+    );
+}
+
+#[tokio::test]
+async fn reports_a_sidecar_error_status() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("POST"))
+        .and(path("/fetch"))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
+        .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
+        .mount(&server)
+        .await;
+
+    let url = Url::parse("https://maero.dk/notes").expect("a URL");
+    let error = fetch_metadata(&client(&server), &url)
+        .await
+        .expect_err("a 502 is not a fetch");
+
+    assert_eq!(error.to_string(), "502 Bad Gateway");
 }
