@@ -21,7 +21,7 @@ use crate::portcullis::Client;
 pub(crate) async fn fetch_metadata(client: &Client, url: &Url) -> Result<PageMetadata, Error> {
     let fetched = client.fetch(url).await?;
 
-    if !(200..300).contains(&fetched.status) {
+    if !fetched.status.is_success() {
         return Err(Error::OriginStatus {
             status: fetched.status,
         });

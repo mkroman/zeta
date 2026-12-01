@@ -1,8 +1,8 @@
 //! Client for the local portcullis sidecar.
 //!
-//! The sidecar proxies one GET per call (`GET /fetch?url=…`) through its measured Firefox
-//! transport and its challenge solvers. Its reply is one JSON object with the origin's final
-//! URL, status, content type, clearance state, anti-bot attribution and body; the body is
+//! The sidecar proxies one GET per call (`POST /fetch` with a JSON body) through its measured
+//! Firefox transport and its challenge solvers. Its reply is one JSON object with the origin's
+//! final URL, status, content type, clearance state, anti-bot attribution and body; the body is
 //! decoded as UTF-8 and capped at two mebibytes by the sidecar.
 //!
 //! The client asks for a document-head-sized prefix ([`MAX_BODY`]). The sidecar stops reading the
@@ -16,12 +16,14 @@
 use std::fmt;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::de::Error as _;
+use serde::{Deserialize, Serialize};
 use url::Url;
 
 use zeta_http as http;
 use zeta_http::ApiError;
 use zeta_http::reqwest;
+use zeta_http::reqwest::StatusCode;
 
 /// The default base URL of the portcullis sidecar.
 pub(crate) const DEFAULT_URL: &str = "http://127.0.0.1:7331";
@@ -50,16 +52,26 @@ pub(crate) fn endpoint_url(input: &str) -> Result<Url, url::ParseError> {
     base.join("fetch")
 }
 
+/// The JSON body of one `POST /fetch` request.
+#[derive(Serialize)]
+struct FetchRequest<'a> {
+    /// The absolute target URL.
+    url: &'a Url,
+    /// The body prefix bound.
+    max_body: usize,
+}
+
 /// One `/fetch` reply.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Fetched {
     /// The origin's final status.
-    pub(crate) status: u16,
+    #[serde(deserialize_with = "deserialize_status")]
+    pub(crate) status: StatusCode,
     /// The origin body prefix, decoded as UTF-8 and bounded by the sidecar.
     pub(crate) body: String,
     /// The origin URL after redirects; unread because replies are labelled with the posted URL.
     #[allow(dead_code)]
-    pub(crate) url: String,
+    pub(crate) url: Url,
     /// The origin's `content-type` header.
     #[allow(dead_code)]
     pub(crate) content_type: String,
@@ -69,6 +81,15 @@ pub(crate) struct Fetched {
     /// The anti-bot vendor an unsuccessful response is attributed to.
     #[allow(dead_code)]
     pub(crate) blocked_by: Option<String>,
+}
+
+/// Deserializes the origin status from its numeric JSON value.
+fn deserialize_status<'de, D>(deserializer: D) -> Result<StatusCode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let code = u16::deserialize(deserializer)?;
+    StatusCode::from_u16(code).map_err(D::Error::custom)
 }
 
 /// A client for the sidecar's `/fetch` endpoint.
@@ -100,14 +121,18 @@ impl Client {
     /// Returns an [`ApiError`] if the sidecar cannot be reached, answers with a non-success
     /// status, or its reply cannot be parsed.
     pub(crate) async fn fetch(&self, url: &Url) -> Result<Fetched, ApiError> {
-        let max_body = MAX_BODY.to_string();
+        let body = FetchRequest {
+            url,
+            max_body: MAX_BODY,
+        };
         let request = self
             .http
-            .get(self.endpoint.clone())
+            .post(self.endpoint.clone())
             .timeout(self.timeout)
-            .query(&[("url", url.as_str()), ("max_body", max_body.as_str())]);
+            .json(&body);
+        let response = http::send(request).await?;
 
-        http::get_json(request).await
+        http::parse_response(response).await
     }
 }
 
@@ -127,10 +152,10 @@ mod tests {
     use url::Url;
 
     use zeta_http::HttpConfig;
-    use zeta_http::reqwest;
+    use zeta_http::reqwest::StatusCode;
     use zeta_test_support::wiremock::{
         Mock, MockServer, ResponseTemplate,
-        matchers::{method, path, query_param},
+        matchers::{body_json, method, path},
     };
 
     use super::{Client, MAX_BODY, endpoint_url};
@@ -168,13 +193,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_sends_the_target_as_a_query_parameter() {
+    async fn fetch_posts_the_target_as_json() {
         let server = MockServer::start().await;
 
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path("/fetch"))
-            .and(query_param("url", "https://example.com/a?b=c&d=e"))
-            .and(query_param("max_body", MAX_BODY.to_string()))
+            .and(body_json(serde_json::json!({
+                "url": "https://example.com/a?b=c&d=e",
+                "max_body": MAX_BODY,
+            })))
             .respond_with(ResponseTemplate::new(200).set_body_string(
                 r#"{
                     "url": "https://example.com/a?b=c&d=e",
@@ -191,7 +218,7 @@ mod tests {
         let url = Url::parse("https://example.com/a?b=c&d=e").expect("a URL");
         let fetched = client(&server).fetch(&url).await.expect("a reply");
 
-        assert_eq!(fetched.status, 200);
+        assert_eq!(fetched.status, StatusCode::OK);
         assert!(fetched.cleared);
         assert!(fetched.blocked_by.is_none());
         assert!(fetched.body.contains("<title>Hello</title>"));
@@ -201,7 +228,7 @@ mod tests {
     async fn fetch_reports_a_sidecar_error_status() {
         let server = MockServer::start().await;
 
-        Mock::given(method("GET"))
+        Mock::given(method("POST"))
             .and(path("/fetch"))
             .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
             .mount(&server)
@@ -217,7 +244,7 @@ mod tests {
             matches!(
                 error,
                 zeta_http::ApiError::Status { status, .. }
-                    if status == reqwest::StatusCode::BAD_GATEWAY
+                    if status == StatusCode::BAD_GATEWAY
             ),
             "{error:?}"
         );

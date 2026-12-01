@@ -8,7 +8,7 @@ use url::Url;
 use zeta_http::HttpConfig;
 use zeta_test_support::wiremock::{
     Mock, MockServer, ResponseTemplate,
-    matchers::{method, path, query_param},
+    matchers::{body_json, method, path},
 };
 
 use super::PageMetadata;
@@ -137,10 +137,12 @@ async fn fetches_and_extracts_metadata_through_the_sidecar() {
     let server = MockServer::start().await;
     let html = zeta_test_support::fixture!("titles/page.html");
 
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path("/fetch"))
-        .and(query_param("url", "https://maero.dk/notes"))
-        .and(query_param("max_body", MAX_BODY.to_string()))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "url": "https://maero.dk/notes",
             "status": 200,
@@ -165,9 +167,12 @@ async fn fetches_and_extracts_metadata_through_the_sidecar() {
 async fn reports_an_unsuccessful_origin_status() {
     let server = MockServer::start().await;
 
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path("/fetch"))
-        .and(query_param("max_body", MAX_BODY.to_string()))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
         .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "url": "https://maero.dk/notes",
             "status": 403,
@@ -184,16 +189,22 @@ async fn reports_an_unsuccessful_origin_status() {
         .await
         .expect_err("a 403 is not a page");
 
-    assert_eq!(error.to_string(), "request failed with status 403");
+    assert_eq!(
+        error.to_string(),
+        "request failed with status 403 Forbidden"
+    );
 }
 
 #[tokio::test]
 async fn reports_a_sidecar_error_status() {
     let server = MockServer::start().await;
 
-    Mock::given(method("GET"))
+    Mock::given(method("POST"))
         .and(path("/fetch"))
-        .and(query_param("max_body", MAX_BODY.to_string()))
+        .and(body_json(serde_json::json!({
+            "url": "https://maero.dk/notes",
+            "max_body": MAX_BODY,
+        })))
         .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
         .mount(&server)
         .await;

@@ -16,6 +16,7 @@ mod tests;
 use thiserror::Error;
 
 use zeta_http::ApiError;
+use zeta_http::reqwest::StatusCode;
 
 pub(crate) use self::fetch::fetch_metadata;
 
@@ -46,7 +47,7 @@ pub(crate) enum Error {
     #[error("request failed with status {status}")]
     OriginStatus {
         /// The origin's status code.
-        status: u16,
+        status: StatusCode,
     },
     /// The tokenizer task failed.
     #[error("could not tokenize the response")]
