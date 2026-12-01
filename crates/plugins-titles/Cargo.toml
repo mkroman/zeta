@@ -29,8 +29,9 @@ zeta-url = { workspace = true }
 zeta-utils = { workspace = true }
 
 [dev-dependencies]
+httpmock.workspace = true
 serde_json.workspace = true
-zeta-test-support = { workspace = true, features = ["context", "http"] }
+zeta-test-support = { workspace = true, features = ["context"] }
 
 [lints]
 workspace = true

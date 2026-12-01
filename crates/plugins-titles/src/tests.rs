@@ -1,12 +1,10 @@
 //! Lifecycle, URL filtering and fetch concurrency tests for the titles plugin.
 
-use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpListener;
+use httpmock::prelude::*;
 use url::Url;
 
 use zeta_plugin::{CatalogEntry, PluginCatalog, UrlScope};
@@ -16,72 +14,6 @@ use super::fetch::{
     ends_with_ignore_ascii_case, is_binary_url, is_catalog_handled, is_ignored_host, should_ignore,
 };
 use super::*;
-
-/// Starts a minimal sidecar server that answers each request after `delay`, returning its
-/// address, the most connections it ever had open at once, and the number it answered.
-///
-/// A connection counts as open from the moment it is accepted until its response is started,
-/// so two fetches that overlap show up as two open connections; answering the request is no
-/// longer part of the overlap window.
-async fn delayed_sidecar_server(
-    delay: Duration,
-) -> (SocketAddr, Arc<AtomicUsize>, Arc<AtomicUsize>) {
-    let listener = TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("bind the test server");
-    let address = listener.local_addr().expect("the server has an address");
-    let open = Arc::new(AtomicUsize::new(0));
-    let most_open = Arc::new(AtomicUsize::new(0));
-    let answered = Arc::new(AtomicUsize::new(0));
-
-    tokio::spawn({
-        let open = Arc::clone(&open);
-        let most_open = Arc::clone(&most_open);
-        let answered = Arc::clone(&answered);
-
-        async move {
-            while let Ok((mut stream, _)) = listener.accept().await {
-                let open = Arc::clone(&open);
-                let most_open = Arc::clone(&most_open);
-                let answered = Arc::clone(&answered);
-
-                tokio::spawn(async move {
-                    let now_open = open.fetch_add(1, Ordering::SeqCst) + 1;
-                    most_open.fetch_max(now_open, Ordering::SeqCst);
-
-                    tokio::time::sleep(delay).await;
-
-                    let mut request = [0_u8; 1024];
-                    let _ = stream.read(&mut request).await;
-
-                    // Leave the overlap window before the response can release the fetch's
-                    // permit, so a fetch that starts next never overlaps this one.
-                    open.fetch_sub(1, Ordering::SeqCst);
-
-                    let body = serde_json::json!({
-                        "url": "https://example.com/",
-                        "status": 200,
-                        "content_type": "text/html",
-                        "cleared": false,
-                        "blocked_by": null,
-                        "body": "<html><head><title>Hello</title></head></html>",
-                    })
-                    .to_string();
-                    let response = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-                        body.len()
-                    );
-
-                    let _ = stream.write_all(response.as_bytes()).await;
-                    let _ = stream.shutdown().await;
-                    answered.fetch_add(1, Ordering::SeqCst);
-                });
-            }
-        }
-    });
-
-    (address, most_open, answered)
-}
 
 /// Returns a catalog whose only entry declares `hosts`.
 fn catalog_with(name: &str, hosts: &'static [&'static str]) -> PluginCatalog {
@@ -147,10 +79,50 @@ async fn caches_the_catalog_on_load() {
 #[tokio::test]
 async fn bounds_concurrent_fetches() {
     let ctx = zeta_test_support::test_context();
+    let server = MockServer::start_async().await;
 
-    let (address, most_open, answered) = delayed_sidecar_server(Duration::from_millis(300)).await;
+    let open = Arc::new(AtomicUsize::new(0));
+    let most_open = Arc::new(AtomicUsize::new(0));
+    let answered = Arc::new(AtomicUsize::new(0));
+    let mock = server
+        .mock_async({
+            let open = Arc::clone(&open);
+            let most_open = Arc::clone(&most_open);
+            let answered = Arc::clone(&answered);
+
+            move |when, then| {
+                when.method(POST).path("/fetch");
+                then.respond_with(move |_request: &HttpMockRequest| {
+                    let now_open = open.fetch_add(1, Ordering::SeqCst) + 1;
+                    most_open.fetch_max(now_open, Ordering::SeqCst);
+
+                    std::thread::sleep(Duration::from_millis(200));
+
+                    open.fetch_sub(1, Ordering::SeqCst);
+                    answered.fetch_add(1, Ordering::SeqCst);
+
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .header("content-type", "application/json")
+                        .body(
+                            serde_json::json!({
+                                "url": "https://example.com/",
+                                "status": 200,
+                                "content_type": "text/html",
+                                "cleared": false,
+                                "blocked_by": null,
+                                "body": "<html><head><title>Hello</title></head></html>",
+                            })
+                            .to_string(),
+                        )
+                        .build()
+                });
+            }
+        })
+        .await;
+
     let settings = Settings {
-        portcullis_url: format!("http://{address}"),
+        portcullis_url: server.base_url(),
         ..Settings::default()
     };
     let mut titles = Titles::new(&ctx, &settings).expect("titles plugin builds");
@@ -160,8 +132,8 @@ async fn bounds_concurrent_fetches() {
 
     let client = zeta_test_support::mock_client().await;
 
-    let urls = ["/one", "/two"]
-        .map(|path| Arc::new(Url::parse(&format!("http://{address}{path}")).expect("valid url")));
+    let urls = ["https://example.com/one", "https://example.com/two"]
+        .map(|url| Arc::new(Url::parse(url).expect("valid url")));
 
     tokio::join!(
         titles.process_url(Arc::clone(&urls[0]), "#test", &client),
@@ -176,6 +148,7 @@ async fn bounds_concurrent_fetches() {
     .await
     .expect("both fetches finish");
 
+    mock.assert_calls_async(2).await;
     assert_eq!(
         most_open.load(Ordering::SeqCst),
         1,

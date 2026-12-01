@@ -3,13 +3,10 @@
 
 use std::time::Duration;
 
+use httpmock::prelude::*;
 use url::Url;
 
 use zeta_http::HttpConfig;
-use zeta_test_support::wiremock::{
-    Mock, MockServer, ResponseTemplate,
-    matchers::{body_json, method, path},
-};
 
 use super::PageMetadata;
 use super::fetch::{extract, fetch_metadata};
@@ -25,7 +22,7 @@ fn client(server: &MockServer) -> Client {
     Client::new(
         zeta_http::build_client(&HttpConfig::default()),
         Duration::from_secs(30),
-        endpoint_url(&server.uri()).expect("the mock server URI is a base URL"),
+        endpoint_url(&server.base_url()).expect("the mock server URI is a base URL"),
     )
 }
 
@@ -134,24 +131,28 @@ fn parses_the_fixture() {
 
 #[tokio::test]
 async fn fetches_and_extracts_metadata_through_the_sidecar() {
-    let server = MockServer::start().await;
+    let server = MockServer::start_async().await;
     let html = zeta_test_support::fixture!("titles/page.html");
 
-    Mock::given(method("POST"))
-        .and(path("/fetch"))
-        .and(body_json(serde_json::json!({
-            "url": "https://maero.dk/notes",
-            "max_body": MAX_BODY,
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "url": "https://maero.dk/notes",
-            "status": 200,
-            "content_type": "text/html",
-            "cleared": false,
-            "blocked_by": null,
-            "body": html,
-        })))
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/fetch")
+                .json_body(serde_json::json!({
+                    "url": "https://maero.dk/notes",
+                    "max_body": MAX_BODY,
+                }));
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(serde_json::json!({
+                    "url": "https://maero.dk/notes",
+                    "status": 200,
+                    "content_type": "text/html",
+                    "cleared": false,
+                    "blocked_by": null,
+                    "body": html,
+                }));
+        })
         .await;
 
     let url = Url::parse("https://maero.dk/notes").expect("a URL");
@@ -159,29 +160,33 @@ async fn fetches_and_extracts_metadata_through_the_sidecar() {
         .await
         .expect("the fixture metadata");
 
+    mock.assert_async().await;
     assert_eq!(metadata.title.as_deref(), Some("Maero — Notes"));
     assert_eq!(metadata.site_name.as_deref(), Some("Maero"));
 }
 
 #[tokio::test]
 async fn reports_an_unsuccessful_origin_status() {
-    let server = MockServer::start().await;
-
-    Mock::given(method("POST"))
-        .and(path("/fetch"))
-        .and(body_json(serde_json::json!({
-            "url": "https://maero.dk/notes",
-            "max_body": MAX_BODY,
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "url": "https://maero.dk/notes",
-            "status": 403,
-            "content_type": "text/html",
-            "cleared": false,
-            "blocked_by": "cloudflare",
-            "body": "<html><head><title>Just a moment...</title></head></html>",
-        })))
-        .mount(&server)
+    let server = MockServer::start_async().await;
+    let mock = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/fetch")
+                .json_body(serde_json::json!({
+                    "url": "https://maero.dk/notes",
+                    "max_body": MAX_BODY,
+                }));
+            then.status(200)
+                .header("content-type", "application/json")
+                .json_body(serde_json::json!({
+                    "url": "https://maero.dk/notes",
+                    "status": 403,
+                    "content_type": "text/html",
+                    "cleared": false,
+                    "blocked_by": "cloudflare",
+                    "body": "<html><head><title>Just a moment...</title></head></html>",
+                }));
+        })
         .await;
 
     let url = Url::parse("https://maero.dk/notes").expect("a URL");
@@ -189,6 +194,7 @@ async fn reports_an_unsuccessful_origin_status() {
         .await
         .expect_err("a 403 is not a page");
 
+    mock.assert_async().await;
     assert_eq!(
         error.to_string(),
         "request failed with status 403 Forbidden"
@@ -197,16 +203,17 @@ async fn reports_an_unsuccessful_origin_status() {
 
 #[tokio::test]
 async fn reports_a_sidecar_error_status() {
-    let server = MockServer::start().await;
-
-    Mock::given(method("POST"))
-        .and(path("/fetch"))
-        .and(body_json(serde_json::json!({
-            "url": "https://maero.dk/notes",
-            "max_body": MAX_BODY,
-        })))
-        .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
-        .mount(&server)
+    let server = MockServer::start_async().await;
+    let mock = server
+        .mock_async(|when, then| {
+            when.method(POST)
+                .path("/fetch")
+                .json_body(serde_json::json!({
+                    "url": "https://maero.dk/notes",
+                    "max_body": MAX_BODY,
+                }));
+            then.status(502).body(r#"{"error":"unreachable"}"#);
+        })
         .await;
 
     let url = Url::parse("https://maero.dk/notes").expect("a URL");
@@ -214,5 +221,6 @@ async fn reports_a_sidecar_error_status() {
         .await
         .expect_err("a 502 is not a fetch");
 
+    mock.assert_async().await;
     assert_eq!(error.to_string(), "502 Bad Gateway");
 }

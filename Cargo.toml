@@ -122,6 +122,7 @@ trybuild = "1.0"
 url = "2.5.8"
 wildmatch = "=2.7.0"
 wiremock = "0.6"
+httpmock = "0.8.3"
 wreq = { version = "0.16.1", default-features = false, features = ["tokio-rt", "webpki-roots", "stream", "gzip", "brotli", "deflate", "zstd"] }
 wreq-util = "0.2.0"
 zeta-cache = { path = "crates/zeta-cache" }

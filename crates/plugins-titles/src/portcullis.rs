@@ -149,14 +149,11 @@ impl fmt::Debug for Client {
 mod tests {
     use std::time::Duration;
 
+    use httpmock::prelude::*;
     use url::Url;
 
     use zeta_http::HttpConfig;
     use zeta_http::reqwest::StatusCode;
-    use zeta_test_support::wiremock::{
-        Mock, MockServer, ResponseTemplate,
-        matchers::{body_json, method, path},
-    };
 
     use super::{Client, MAX_BODY, endpoint_url};
 
@@ -165,7 +162,7 @@ mod tests {
         Client::new(
             zeta_http::build_client(&HttpConfig::default()),
             Duration::from_secs(30),
-            endpoint_url(&server.uri()).expect("the mock server URI is a base URL"),
+            endpoint_url(&server.base_url()).expect("the mock server URI is a base URL"),
         )
     }
 
@@ -194,30 +191,32 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_posts_the_target_as_json() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/fetch"))
-            .and(body_json(serde_json::json!({
-                "url": "https://example.com/a?b=c&d=e",
-                "max_body": MAX_BODY,
-            })))
-            .respond_with(ResponseTemplate::new(200).set_body_string(
-                r#"{
-                    "url": "https://example.com/a?b=c&d=e",
-                    "status": 200,
-                    "content_type": "text/html",
-                    "cleared": true,
-                    "blocked_by": null,
-                    "body": "<html><head><title>Hello</title></head></html>"
-                }"#,
-            ))
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method(POST)
+                    .path("/fetch")
+                    .json_body(serde_json::json!({
+                        "url": "https://example.com/a?b=c&d=e",
+                        "max_body": MAX_BODY,
+                    }));
+                then.status(200)
+                    .header("content-type", "application/json")
+                    .json_body(serde_json::json!({
+                        "url": "https://example.com/a?b=c&d=e",
+                        "status": 200,
+                        "content_type": "text/html",
+                        "cleared": true,
+                        "blocked_by": null,
+                        "body": "<html><head><title>Hello</title></head></html>",
+                    }));
+            })
             .await;
 
         let url = Url::parse("https://example.com/a?b=c&d=e").expect("a URL");
         let fetched = client(&server).fetch(&url).await.expect("a reply");
 
+        mock.assert_async().await;
         assert_eq!(fetched.status, StatusCode::OK);
         assert!(fetched.cleared);
         assert!(fetched.blocked_by.is_none());
@@ -226,12 +225,12 @@ mod tests {
 
     #[tokio::test]
     async fn fetch_reports_a_sidecar_error_status() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/fetch"))
-            .respond_with(ResponseTemplate::new(502).set_body_string(r#"{"error":"unreachable"}"#))
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method(POST).path("/fetch");
+                then.status(502).body(r#"{"error":"unreachable"}"#);
+            })
             .await;
 
         let url = Url::parse("https://example.com/").expect("a URL");
@@ -240,6 +239,7 @@ mod tests {
             .await
             .expect_err("a 502 is not a fetch reply");
 
+        mock.assert_async().await;
         assert!(
             matches!(
                 error,
