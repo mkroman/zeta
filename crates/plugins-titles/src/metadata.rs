@@ -1,12 +1,12 @@
 //! Page metadata extraction.
 //!
-//! Fetches a page, streams its response through a push-based HTML tokenizer, and captures the
-//! title and OpenGraph metadata of the document head. Tokenization stops as soon as the head has
-//! ended, aborting the rest of the download.
+//! Fetches a page through the portcullis sidecar, tokenizes the returned body with a push-based
+//! HTML tokenizer, and captures the title and OpenGraph metadata of the document head. The sink
+//! stops capturing as soon as the head has ended.
 //!
 //! The module is split by concern: `sink` captures the document head as it is tokenized, `fetch`
-//! streams the response through it and decodes the chunks, and `tests` covers both. This module
-//! holds the [`PageMetadata`] model and the fetch [`Error`].
+//! requests the page and tokenizes the body, and `tests` covers both. This module holds the
+//! [`PageMetadata`] model and the fetch [`Error`].
 
 mod fetch;
 mod sink;
@@ -15,8 +15,7 @@ mod tests;
 
 use thiserror::Error;
 
-use zeta_http::emulated::ResponseError;
-use zeta_http::wreq;
+use zeta_http::ApiError;
 
 pub(crate) use self::fetch::fetch_metadata;
 
@@ -34,18 +33,22 @@ pub(crate) struct PageMetadata {
 }
 
 /// Errors that can occur while fetching a page.
+///
+/// [`Display`](std::fmt::Display) is reply-grade: it names the failure without a response body,
+/// URL or sidecar detail, so a plugin may pass it to the channel. The operator detail stays in
+/// [`std::error::Error::source`].
 #[derive(Debug, Error)]
 pub(crate) enum Error {
-    /// The page request failed or returned an unsuccessful status.
+    /// The portcullis request failed or its reply could not be read.
     #[error(transparent)]
-    Response(#[from] ResponseError),
+    Api(#[from] ApiError),
+    /// The origin answered with an unsuccessful status code.
+    #[error("request failed with status {status}")]
+    OriginStatus {
+        /// The origin's status code.
+        status: u16,
+    },
     /// The tokenizer task failed.
     #[error("could not tokenize the response")]
     Task(#[from] tokio::task::JoinError),
-}
-
-impl From<wreq::Error> for Error {
-    fn from(error: wreq::Error) -> Self {
-        Self::Response(ResponseError::from(error))
-    }
 }

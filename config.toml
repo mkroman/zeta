@@ -401,8 +401,12 @@ name = "#zeta.dev"
   #   "vm.tiktok.com",
   #   "tiktok.com",
   # ]
-  # The maximum number of redirects to follow.
-  # max_redirects = 3
+  # The base URL of the portcullis sidecar that fetches pages. The sidecar must be running
+  # (`portcullis serve -p 7331`); it presents the measured Firefox transport and solves the
+  # challenges of bot-protected sites.
+  # portcullis_url = "http://127.0.0.1:7331"
+  # How long one page fetch may take, including a challenge solve.
+  # portcullis_timeout = "2m"
   # The maximum length of a posted message, in characters.
   # max_message_length = 400
   # The maximum length of a posted description, in characters.
