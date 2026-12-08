@@ -13,7 +13,7 @@ ENV CARGO_TERM_COLOR=always \
     CARGO_NET_RETRY=10 \
     RUSTUP_MAX_RETRIES=10
 
-# BoringSSL (wreq, titles plugin) needs cmake, and bindgen needs libclang.
+# BoringSSL (wreq, instagram plugin) needs cmake, and bindgen needs libclang.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         ca-certificates \
