@@ -4,6 +4,10 @@
 //! response nodes and their mapping into the plugin's data model, and `tests` the
 //! recorded-response tests. This module owns the HTTP client, the response envelope, and the
 //! public `title`, `person` and `search` operations.
+//!
+//! CloudFront fronts the endpoint and answers requests without the web client's
+//! `x-imdb-client-name` header with a `403 Request blocked`, so the client sends it with every
+//! request.
 
 mod model;
 mod query;
@@ -60,6 +64,10 @@ impl GraphQlClient {
         headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
         headers.insert(ORIGIN, HeaderValue::from_static("https://www.imdb.com"));
         headers.insert(REFERER, HeaderValue::from_static("https://www.imdb.com/"));
+        headers.insert(
+            HeaderName::from_static("x-imdb-client-name"),
+            HeaderValue::from_static("imdb-web-next"),
+        );
         headers.insert(
             HeaderName::from_static("x-imdb-user-country"),
             HeaderValue::from_str(&settings.user_country)?,

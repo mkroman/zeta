@@ -4,7 +4,8 @@
 //! through IMDb's internal GraphQL endpoint and replied to with formatted details about them.
 //! The `!imdb <title>` command searches IMDb for the title and replies with the top match.
 //!
-//! The GraphQL endpoint needs no authentication; requests are localized with the
+//! The GraphQL endpoint needs no authentication, but IMDb's edge requires the web client's
+//! `x-imdb-client-name` header, which the client sends. Requests are localized with the
 //! `user_country` and `user_language` settings, and adult titles are included in searches when
 //! the `include_adult` setting is set (default). The plugin has no other settings.
 

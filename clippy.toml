@@ -11,6 +11,7 @@ doc-valid-idents = [
     "OpenGraph",
     "OpenWeatherMap",
     "PornHub",
+    "CloudFront",
     "CoinMarketCap",
     "DataDome",
     "InstaFix",
