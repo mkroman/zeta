@@ -141,6 +141,16 @@ pub(crate) const WAIVERS: &[Waiver] = &[
                  total is +0.06%.",
         expires: Some("2027-05-01"),
     },
+    Waiver {
+        benchmark: "bench_dispatch_command",
+        case: Some("hit"),
+        metric: Metric::Ir,
+        reason: "rustls 0.23.49 shifts codegen layout in the dispatch benchmark binary; two \
+                 glibc AVX2 memcmp calls take the page-cross path (+8 Ir each, +16 total, \
+                 +1.39%) while every zeta function and all allocations are unchanged and the \
+                 dispatch suite total is +0.05%.",
+        expires: Some("2027-05-01"),
+    },
     // Waiver {
     //     benchmark: "bench_oxford_join_filtered_iterator",
     //     case: Some("sixty_four_items"),
