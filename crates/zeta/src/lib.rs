@@ -17,3 +17,16 @@ mod zeta;
 pub use config::Config;
 pub use error::Error;
 pub use zeta::Zeta;
+
+#[cfg(all(test, feature = "rustls"))]
+mod tls_tests {
+    use rustls::NamedGroup;
+
+    #[test]
+    fn aws_lc_provider_prefers_post_quantum() {
+        assert_eq!(
+            rustls::crypto::aws_lc_rs::DEFAULT_KX_GROUPS[0].name(),
+            NamedGroup::X25519MLKEM768,
+        );
+    }
+}

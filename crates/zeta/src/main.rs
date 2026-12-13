@@ -13,7 +13,8 @@ use zeta::{Config, Zeta};
 async fn main() -> miette::Result<()> {
     // Install the process-level rustls CryptoProvider explicitly, before anything (sqlx, irc,
     // reqwest, hickory) touches TLS, instead of relying on rustls picking a default provider from
-    // the features enabled across the dependency graph.
+    // the features enabled across the dependency graph. `aws-lc-rs` is the only built-in provider
+    // with post-quantum key exchange; rustls always prefers `X25519MLKEM768` with it.
     #[cfg(feature = "rustls")]
     rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
