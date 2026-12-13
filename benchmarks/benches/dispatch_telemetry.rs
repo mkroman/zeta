@@ -21,8 +21,14 @@
 
 // The benchmark harness passes setup results by value; borrowing them in the body is intended.
 // Macro-generated items are benchmark scaffolding, not a public API, and their expanded paths
-// trip the workspace lints.
-#![allow(clippy::needless_pass_by_value, missing_docs, unused_qualifications)]
+// trip the workspace lints. `#[library_benchmark]` holds a perf-control guard across the
+// measured section, which `significant_drop_tightening` misreads as a late drop.
+#![allow(
+    clippy::needless_pass_by_value,
+    clippy::significant_drop_tightening,
+    missing_docs,
+    unused_qualifications
+)]
 
 use std::hint::black_box;
 

@@ -16,8 +16,13 @@
 //! `-- --baseline=initial`.
 
 // Macro-generated items are benchmark scaffolding, not a public API, and their expanded
-// paths trip the workspace lints.
-#![allow(missing_docs, unused_qualifications)]
+// paths trip the workspace lints. `#[library_benchmark]` holds a perf-control guard across
+// the measured section, which `significant_drop_tightening` misreads as a late drop.
+#![allow(
+    clippy::significant_drop_tightening,
+    missing_docs,
+    unused_qualifications
+)]
 
 use std::hint::black_box;
 use std::time::Duration;
