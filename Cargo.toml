@@ -87,7 +87,10 @@ rand_mt = "6"
 reddit = { path = "crates/reddit" }
 reqwest = { version = "0.13.1", default-features = false, features = ["charset", "http2", "system-proxy", "json", "query"] }
 rink-core = { git = "https://codeberg.org/tiffany/rink", rev = "61be392a0d605ea6c4192934134683d63fbe7f7d" }
-rustls = "0.23.44"
+# `aws-lc-rs` is the only built-in provider with post-quantum key exchange; rustls
+# always prefers `X25519MLKEM768` with it. The `ring` provider is deprecated for
+# lacking post-quantum support.
+rustls = "0.23.49"
 scraper = "0.29.0"
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.215", features = ["derive"] }
