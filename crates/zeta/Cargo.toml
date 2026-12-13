@@ -1,6 +1,6 @@
 [package]
 name = "zeta"
-version = "0.15.0"
+version = "0.16.0"
 rust-version.workspace = true
 authors = ["Mikkel Kroman <mk@maero.dk>"]
 edition.workspace = true
