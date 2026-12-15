@@ -64,6 +64,14 @@ pub(crate) fn is_username(segment: &str) -> bool {
     zeta_url::is_identifier(segment, USERNAME_ALLOWED)
 }
 
+/// Returns whether `path` is a valid i.redd.it image path — a single file name under `/`.
+#[must_use]
+pub(crate) fn is_image_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|file_name| {
+        file_name != "." && file_name != ".." && zeta_url::is_identifier(file_name, "._-")
+    })
+}
+
 /// Parses reddit.com URLs
 #[must_use]
 pub(crate) fn classify_reddit_com_url(url: &Url) -> Option<Link> {
@@ -124,7 +132,7 @@ pub(crate) fn classify_reddit_com_url(url: &Url) -> Option<Link> {
 /// Parses redd.it URLs
 fn classify_redd_it_url(url: &Url) -> Option<Link> {
     match url.host_str() {
-        Some("i.redd.it") => Some(Link::Image(url.path().to_string())),
+        Some("i.redd.it") => is_image_path(url.path()).then(|| Link::Image(url.path().to_string())),
         Some("v.redd.it") => url
             .path_segments()
             .and_then(|mut segment| segment.next())
@@ -321,6 +329,10 @@ mod tests {
                 "https://www.reddit.com/video/%2e%2e",
                 "https://www.reddit.com/user/a%2Fb",
                 "https://v.redd.it/b2l87x1pyn7h1%2Fextra",
+                "https://i.redd.it/%2F",
+                "https://i.redd.it/a%2Fb.jpeg",
+                "https://i.redd.it/a%20b.jpeg",
+                "https://i.redd.it/",
                 "https://redd.it/1nh144u%2Fextra",
             ],
             None,
@@ -357,7 +369,10 @@ mod tests {
     #[test]
     fn parse_media_urls() {
         assert_classifies(
-            &["https://i.redd.it/gvjukykex8pf1.jpeg"],
+            &[
+                "https://i.redd.it/gvjukykex8pf1.jpeg",
+                "https://i.redd.it/gvjukykex8pf1.jpeg?width=108",
+            ],
             Some(&Link::Image("/gvjukykex8pf1.jpeg".to_string())),
         );
 

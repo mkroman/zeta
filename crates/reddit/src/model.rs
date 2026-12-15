@@ -148,6 +148,13 @@ impl Submission {
             .or(video.fallback_url.as_deref())
     }
 
+    /// Returns whether the submission is a crosspost of another submission.
+    pub(crate) fn is_crosspost(&self) -> bool {
+        self.crosspost_parent_list
+            .as_ref()
+            .is_some_and(|parents| !parents.is_empty())
+    }
+
     /// Returns the hosted video details of the submission, if any.
     fn reddit_video(&self) -> Option<&RedditVideo> {
         let own = self

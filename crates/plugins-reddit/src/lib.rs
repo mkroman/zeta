@@ -126,6 +126,20 @@ impl Reddit {
                     send_reply(client, channel, plain_reply(video_reply(&err)))?;
                 }
             },
+            Link::Image(path) => match self.client.image(&path).await {
+                Ok(submission) => {
+                    self.process_fetched_submission(submission, &path, channel, client)
+                        .await?;
+                }
+                Err(err) => {
+                    warn!(
+                        exception.message = %Chain(&err),
+                        "could not resolve the reddit image link"
+                    );
+
+                    send_reply(client, channel, plain_reply(image_reply(&err)))?;
+                }
+            },
             Link::Shortened { id, subreddit } => {
                 match self.client.resolve_shortened_link(&subreddit, &id).await {
                     Ok(link) => {
@@ -261,9 +275,21 @@ fn video_reply(error: &RedditError) -> String {
     const CONTEXT: &str = "could not resolve the video link";
 
     match error {
-        RedditError::InvalidId
-        | RedditError::VideoRedirect
-        | RedditError::VideoRedirectsToNonSubmission => format!("{CONTEXT}: {error}"),
+        RedditError::InvalidId | RedditError::SubmissionNotFound => {
+            format!("{CONTEXT}: {error}")
+        }
+        _ => CONTEXT.to_owned(),
+    }
+}
+
+/// Formats a failed image lookup.
+fn image_reply(error: &RedditError) -> String {
+    const CONTEXT: &str = "could not resolve the image link";
+
+    match error {
+        RedditError::InvalidImagePath | RedditError::SubmissionNotFound => {
+            format!("{CONTEXT}: {error}")
+        }
         _ => CONTEXT.to_owned(),
     }
 }
@@ -391,13 +417,16 @@ mod tests {
             "could not resolve the video link: invalid reddit id"
         );
         assert_eq!(
-            video_reply(&RedditError::VideoRedirect),
-            "could not resolve the video link: video did not redirect to a reddit submission"
+            video_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the video link: submission not found"
         );
         assert_eq!(
-            video_reply(&RedditError::VideoRedirectsToNonSubmission),
-            "could not resolve the video link: the video link redirects to something other than a \
-             submission"
+            image_reply(&RedditError::InvalidImagePath),
+            "could not resolve the image link: invalid reddit image path"
+        );
+        assert_eq!(
+            image_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the image link: submission not found"
         );
         assert_eq!(
             short_link_reply(&RedditError::RedirectRedditLink),
@@ -425,6 +454,10 @@ mod tests {
             "could not resolve the video link"
         );
         assert_eq!(
+            image_reply(&RedditError::InvalidResponse),
+            "could not resolve the image link"
+        );
+        assert_eq!(
             short_link_reply(&RedditError::InvalidResponse),
             "could not resolve the shortened link"
         );
@@ -438,8 +471,12 @@ mod tests {
             "could not fetch the submission details"
         );
         assert_eq!(
-            video_reply(&RedditError::SubmissionNotFound),
+            video_reply(&RedditError::SubredditNotFound),
             "could not resolve the video link"
+        );
+        assert_eq!(
+            image_reply(&RedditError::InvalidId),
+            "could not resolve the image link"
         );
         assert_eq!(
             short_link_reply(&RedditError::SubmissionNotFound),
