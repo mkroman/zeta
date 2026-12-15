@@ -46,7 +46,7 @@ jobs:
         with:
           toolchain: ${{ inputs.toolchain }}
       - name: Install Gungraun runner and Valgrind
-        uses: gungraun/setup-gungraun@62591572561bb2f4ed2ae300b8a8bea99ea8ddaf # v1
+        uses: gungraun/setup-gungraun@c4b0ee72531e780f10f46002e9fbca5d2e31558b # v1.1.4
       - name: Cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
