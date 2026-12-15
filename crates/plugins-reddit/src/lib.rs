@@ -141,24 +141,19 @@ impl Reddit {
                 }
             },
             Link::Shortened { id, subreddit } => {
-                match self.client.resolve_shortened_link(&subreddit, &id).await {
-                    Ok(link) => {
-                        if let Err(e) = Box::pin(self.process_url(link, channel, client)).await {
-                            warn!(
-                                exception.message = %Chain(&e),
-                                "failed to process resolved link"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            exception.message = %Chain(&err),
-                            "could not resolve the reddit shortened link"
-                        );
+                let resolved = self.client.resolve_shortened_link(&subreddit, &id).await;
 
-                        send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
-                    }
-                }
+                self.process_shortened_link(resolved, channel, client)
+                    .await?;
+            }
+            Link::UserShortened { id, username } => {
+                let resolved = self
+                    .client
+                    .resolve_user_shortened_link(&username, &id)
+                    .await;
+
+                self.process_shortened_link(resolved, channel, client)
+                    .await?;
             }
             Link::Subreddit(subreddit) => {
                 match self.client.subreddit_about_info(&subreddit).await {
@@ -176,6 +171,35 @@ impl Reddit {
                 }
             }
             _ => {}
+        }
+
+        Ok(())
+    }
+
+    /// Processes the outcome of resolving a shortened link.
+    async fn process_shortened_link(
+        &self,
+        resolved: Result<Link, RedditError>,
+        channel: &str,
+        client: &Client,
+    ) -> Result<(), Error> {
+        match resolved {
+            Ok(link) => {
+                if let Err(e) = Box::pin(self.process_url(link, channel, client)).await {
+                    warn!(
+                        exception.message = %Chain(&e),
+                        "failed to process resolved link"
+                    );
+                }
+            }
+            Err(err) => {
+                warn!(
+                    exception.message = %Chain(&err),
+                    "could not resolve the reddit shortened link"
+                );
+
+                send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
+            }
         }
 
         Ok(())
@@ -301,7 +325,8 @@ fn short_link_reply(error: &RedditError) -> String {
     match error {
         RedditError::RedirectRedditLink
         | RedditError::InvalidId
-        | RedditError::InvalidSubreddit => format!("{CONTEXT}: {error}"),
+        | RedditError::InvalidSubreddit
+        | RedditError::InvalidUsername => format!("{CONTEXT}: {error}"),
         _ => CONTEXT.to_owned(),
     }
 }
@@ -437,6 +462,10 @@ mod tests {
             short_link_reply(&RedditError::InvalidSubreddit),
             "could not resolve the shortened link: invalid subreddit name"
         );
+        assert_eq!(
+            short_link_reply(&RedditError::InvalidUsername),
+            "could not resolve the shortened link: invalid username"
+        );
     }
 
     #[test]
@@ -480,6 +509,10 @@ mod tests {
         );
         assert_eq!(
             short_link_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the shortened link"
+        );
+        assert_eq!(
+            short_link_reply(&RedditError::InvalidImagePath),
             "could not resolve the shortened link"
         );
     }

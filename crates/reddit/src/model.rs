@@ -50,6 +50,13 @@ pub enum Link {
         /// The subreddit.
         subreddit: String,
     },
+    /// A shortened user link (e.g. `/u/<username>/s/<id>` or `/user/<username>/s/<id>`)
+    UserShortened {
+        /// The unique id of the shortened URL.
+        id: String,
+        /// The username.
+        username: String,
+    },
     /// Link to a specific submission in a specific subreddit.
     ///
     /// E.g.: `/r/europe/comments/1ngmbks/a_street_in_bologna/`

@@ -14,7 +14,7 @@ use zeta_http::json;
 use zeta_http::oauth::{TokenCache, TokenResponse};
 use zeta_url::RedactedUrl;
 
-use crate::urls::{classify_reddit_com_url, is_id, is_image_path, is_subreddit};
+use crate::urls::{classify_reddit_com_url, is_id, is_image_path, is_subreddit, is_username};
 use crate::{
     BASE_URL, Error, HTTP_TIMEOUT, Item, Link, OAUTH_BASE_URL, RequestError, Submission, Subreddit,
     TOKEN_URL, USER_AGENT,
@@ -308,7 +308,37 @@ impl Client {
             reddit.shortlink.id = %id,
             "requesting short link to find redirect location"
         );
-        let url = self.get_redirect_location(&url).await?;
+
+        self.resolve_short_url(&url).await
+    }
+
+    /// Resolves a shortened user link (`/u/<username>/s/<id>` or `/user/<username>/s/<id>`) to
+    /// the comment or submission link it redirects to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidUsername`] if `username` is not a valid Reddit username,
+    /// [`Error::InvalidId`] if `id` is not a valid Reddit id, and otherwise an error if the
+    /// request fails, the link does not redirect, or the redirect target is not a comment or
+    /// submission link.
+    pub async fn resolve_user_shortened_link(
+        &self,
+        username: &str,
+        id: &str,
+    ) -> Result<Link, Error> {
+        let url = user_shortened_link_url(username, id)?;
+
+        debug!(
+            reddit.shortlink.id = %id,
+            "requesting user short link to find redirect location"
+        );
+
+        self.resolve_short_url(&url).await
+    }
+
+    /// Follows a shortened link's redirect and classifies its target.
+    async fn resolve_short_url(&self, url: &str) -> Result<Link, Error> {
+        let url = self.get_redirect_location(url).await?;
 
         match classify_reddit_com_url(&url) {
             Some(x @ (Link::Comment { .. } | Link::Submission { .. })) => Ok(x),
@@ -438,6 +468,25 @@ fn shortened_link_url(subreddit: &str, id: &str) -> Result<String, Error> {
     }
 
     Ok(format!("{BASE_URL}/r/{subreddit}/s/{id}"))
+}
+
+/// Builds the URL of a shortened user link, rejecting a username or id that would add segments, a
+/// query string or a fragment to the request.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidUsername`] when `username` is not a valid username, and
+/// [`Error::InvalidId`] when `id` is not a valid Reddit id.
+fn user_shortened_link_url(username: &str, id: &str) -> Result<String, Error> {
+    if !is_username(username) {
+        return Err(Error::InvalidUsername);
+    }
+
+    if !is_id(id) {
+        return Err(Error::InvalidId);
+    }
+
+    Ok(format!("{BASE_URL}/u/{username}/s/{id}"))
 }
 
 #[cfg(test)]
@@ -656,6 +705,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn user_shortened_link_url_accepts_names_and_ids_and_rejects_crafted_segments() {
+        assert_eq!(
+            user_shortened_link_url("some_user", "dmwUYLKTjd").unwrap(),
+            "https://www.reddit.com/u/some_user/s/dmwUYLKTjd"
+        );
+        assert_eq!(
+            user_shortened_link_url("some-user", "dmwUYLKTjd").unwrap(),
+            "https://www.reddit.com/u/some-user/s/dmwUYLKTjd"
+        );
+
+        assert!(matches!(
+            user_shortened_link_url("a/b", "dmwUYLKTjd"),
+            Err(Error::InvalidUsername)
+        ));
+        assert!(matches!(
+            user_shortened_link_url("some_user", "t3_dmwUYLKTjd"),
+            Err(Error::InvalidId)
+        ));
+
+        for segment in CRAFTED_SEGMENTS {
+            assert!(
+                matches!(
+                    user_shortened_link_url("some_user", segment),
+                    Err(Error::InvalidId)
+                ),
+                "{segment:?} should be rejected"
+            );
+        }
+    }
+
     /// The public methods reject a crafted segment before any token or HTTP work, so the mapped
     /// error reaches the caller instead of a request to an unintended path.
     #[tokio::test]
@@ -677,6 +757,16 @@ mod tests {
         ));
         assert!(matches!(
             client.resolve_shortened_link("linuxmemes", "a?x").await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .resolve_user_shortened_link("../x", "dmwUYLKTjd")
+                .await,
+            Err(Error::InvalidUsername)
+        ));
+        assert!(matches!(
+            client.resolve_user_shortened_link("some_user", "a?x").await,
             Err(Error::InvalidId)
         ));
     }

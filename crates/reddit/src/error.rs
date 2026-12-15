@@ -41,6 +41,9 @@ pub enum Error {
     /// The subreddit name is not a valid Reddit subreddit name.
     #[error("invalid subreddit name")]
     InvalidSubreddit,
+    /// The username is not a valid Reddit username.
+    #[error("invalid username")]
+    InvalidUsername,
     /// The server responded with an error status code.
     #[error("http error: {0}")]
     Http(#[source] RequestError),
