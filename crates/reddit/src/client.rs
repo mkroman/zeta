@@ -14,7 +14,7 @@ use zeta_http::json;
 use zeta_http::oauth::{TokenCache, TokenResponse};
 use zeta_url::RedactedUrl;
 
-use crate::urls::{classify_reddit_com_url, is_id, is_subreddit};
+use crate::urls::{classify_reddit_com_url, is_id, is_image_path, is_subreddit, is_username};
 use crate::{
     BASE_URL, Error, HTTP_TIMEOUT, Item, Link, OAUTH_BASE_URL, RequestError, Submission, Subreddit,
     TOKEN_URL, USER_AGENT,
@@ -213,48 +213,57 @@ impl Client {
             .await?
             .ok_or(Error::SubmissionNotFound)?;
 
-        match item {
-            Item::Listing(listing) => listing
-                .children
-                .into_iter()
-                .find_map(|x| match x {
-                    Item::Submission(s) => Some(s),
-                    _ => None,
-                })
-                .ok_or(Error::InvalidResponse),
-            _ => Err(Error::InvalidResponse),
-        }
+        select_submission(item)?.ok_or(Error::InvalidResponse)
     }
 
     /// Fetches and returns details about a given video submission.
     ///
+    /// The submission is looked up by its canonical `https://v.redd.it/…` URL through the API.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidId`] if `id` is not a valid Reddit id,
-    /// [`Error::VideoRedirect`] if the video link does not redirect,
-    /// [`Error::VideoRedirectsToNonSubmission`] if it redirects to something other than a
-    /// submission, or any error from fetching the submission itself.
+    /// [`Error::SubmissionNotFound`] if no submission has the video, or any error from the API
+    /// request.
     #[instrument(name = "reddit.video", skip_all, fields(media.id = %id))]
     pub async fn video(&self, id: &str) -> Result<Submission, Error> {
         let url = video_url(id)?;
 
-        debug!("requesting video redirect location");
+        debug!(url.full = %RedactedUrl::from_unparsed(&url), "requesting submission for video link");
 
-        let url = self
-            .get_redirect_location(&url)
-            .await
-            .inspect_err(|error| {
-                debug!(
-                    exception.message = %error,
-                    "the video link did not redirect"
-                );
-            })
-            .map_err(|_| Error::VideoRedirect)?;
+        self.submission_by_url(&url).await
+    }
 
-        match classify_reddit_com_url(&url) {
-            Some(Link::Submission { id, .. }) => self.submission(&id).await,
-            _ => Err(Error::VideoRedirectsToNonSubmission),
-        }
+    /// Fetches and returns details about the submission of a given i.redd.it image.
+    ///
+    /// The submission is looked up by its canonical `https://i.redd.it/…` URL through the API.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidImagePath`] if `path` is not a valid i.redd.it image path,
+    /// [`Error::SubmissionNotFound`] if no submission has the image, or any error from the API
+    /// request.
+    #[instrument(name = "reddit.image", skip_all)]
+    pub async fn image(&self, path: &str) -> Result<Submission, Error> {
+        let url = image_url(path)?;
+
+        debug!(url.full = %RedactedUrl::from_unparsed(&url), "requesting submission for image link");
+
+        self.submission_by_url(&url).await
+    }
+
+    /// Looks up a submission by an exact outlink URL through the API.
+    async fn submission_by_url(&self, url: &str) -> Result<Submission, Error> {
+        let request = self
+            .authorized_get("/api/info")
+            .await?
+            .query(&[("url", url)]);
+        let item = self
+            .send_json(request, Error::DeserializeSubmission)
+            .await?
+            .ok_or(Error::SubmissionNotFound)?;
+
+        select_submission(item)?.ok_or(Error::SubmissionNotFound)
     }
 
     /// Fetches and returns details about the subreddit.
@@ -299,7 +308,37 @@ impl Client {
             reddit.shortlink.id = %id,
             "requesting short link to find redirect location"
         );
-        let url = self.get_redirect_location(&url).await?;
+
+        self.resolve_short_url(&url).await
+    }
+
+    /// Resolves a shortened user link (`/u/<username>/s/<id>` or `/user/<username>/s/<id>`) to
+    /// the comment or submission link it redirects to.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidUsername`] if `username` is not a valid Reddit username,
+    /// [`Error::InvalidId`] if `id` is not a valid Reddit id, and otherwise an error if the
+    /// request fails, the link does not redirect, or the redirect target is not a comment or
+    /// submission link.
+    pub async fn resolve_user_shortened_link(
+        &self,
+        username: &str,
+        id: &str,
+    ) -> Result<Link, Error> {
+        let url = user_shortened_link_url(username, id)?;
+
+        debug!(
+            reddit.shortlink.id = %id,
+            "requesting user short link to find redirect location"
+        );
+
+        self.resolve_short_url(&url).await
+    }
+
+    /// Follows a shortened link's redirect and classifies its target.
+    async fn resolve_short_url(&self, url: &str) -> Result<Link, Error> {
+        let url = self.get_redirect_location(url).await?;
 
         match classify_reddit_com_url(&url) {
             Some(x @ (Link::Comment { .. } | Link::Submission { .. })) => Ok(x),
@@ -345,7 +384,7 @@ fn submission_path(article: &str) -> Result<String, Error> {
     Ok(format!("/by_id/t3_{article}"))
 }
 
-/// Builds the URL of a video submission, rejecting an id that is not a valid Reddit id.
+/// Builds the canonical URL of a video submission, rejecting an id that is not a valid Reddit id.
 ///
 /// # Errors
 ///
@@ -355,7 +394,48 @@ fn video_url(id: &str) -> Result<String, Error> {
         return Err(Error::InvalidId);
     }
 
-    Ok(format!("{BASE_URL}/video/{id}"))
+    Ok(format!("https://v.redd.it/{id}"))
+}
+
+/// Builds the canonical URL of an i.redd.it image, rejecting an invalid path.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidImagePath`] when `path` is not a valid i.redd.it image path.
+fn image_url(path: &str) -> Result<String, Error> {
+    if !is_image_path(path) {
+        return Err(Error::InvalidImagePath);
+    }
+
+    Ok(format!("https://i.redd.it{path}"))
+}
+
+/// Selects a submission from an API listing.
+///
+/// Matching URL lookups can return the original submission and its crossposts; prefer the
+/// original, falling back to the first submission when only crossposts are present.
+fn select_submission(item: Item) -> Result<Option<Submission>, Error> {
+    let Item::Listing(listing) = item else {
+        return Err(Error::InvalidResponse);
+    };
+
+    let mut crosspost = None;
+
+    for child in listing.children {
+        let Item::Submission(submission) = child else {
+            continue;
+        };
+
+        // A crosspost carries its parent in `crosspost_parent_list`; keep it as a fallback and
+        // return the first original submission found.
+        if submission.is_crosspost() {
+            crosspost.get_or_insert(submission);
+        } else {
+            return Ok(Some(submission));
+        }
+    }
+
+    Ok(crosspost)
 }
 
 /// Builds the API path for a subreddit, rejecting a name that is not a valid subreddit name.
@@ -388,6 +468,25 @@ fn shortened_link_url(subreddit: &str, id: &str) -> Result<String, Error> {
     }
 
     Ok(format!("{BASE_URL}/r/{subreddit}/s/{id}"))
+}
+
+/// Builds the URL of a shortened user link, rejecting a username or id that would add segments, a
+/// query string or a fragment to the request.
+///
+/// # Errors
+///
+/// Returns [`Error::InvalidUsername`] when `username` is not a valid username, and
+/// [`Error::InvalidId`] when `id` is not a valid Reddit id.
+fn user_shortened_link_url(username: &str, id: &str) -> Result<String, Error> {
+    if !is_username(username) {
+        return Err(Error::InvalidUsername);
+    }
+
+    if !is_id(id) {
+        return Err(Error::InvalidId);
+    }
+
+    Ok(format!("{BASE_URL}/u/{username}/s/{id}"))
 }
 
 #[cfg(test)]
@@ -434,7 +533,7 @@ mod tests {
     fn video_url_accepts_ids_and_rejects_crafted_segments() {
         assert_eq!(
             video_url("b2l87x1pyn7h1").unwrap(),
-            "https://www.reddit.com/video/b2l87x1pyn7h1"
+            "https://v.redd.it/b2l87x1pyn7h1"
         );
 
         assert!(matches!(
@@ -448,6 +547,116 @@ mod tests {
                 "{segment:?} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn image_url_accepts_paths_and_rejects_crafted_segments() {
+        assert_eq!(
+            image_url("/gvjukykex8pf1.jpeg").unwrap(),
+            "https://i.redd.it/gvjukykex8pf1.jpeg"
+        );
+        assert_eq!(
+            image_url("/gvjukykex8pf1.GIF").unwrap(),
+            "https://i.redd.it/gvjukykex8pf1.GIF"
+        );
+
+        for path in [
+            "",
+            "/",
+            "/.",
+            "/..",
+            "/a/b",
+            "/a?x",
+            "/a#frag",
+            "/%2F",
+            "/a b",
+            "/a\nb",
+            "gvjukykex8pf1.jpeg",
+        ] {
+            assert!(
+                matches!(image_url(path), Err(Error::InvalidImagePath)),
+                "{path:?} should be rejected"
+            );
+        }
+    }
+
+    /// Builds a minimal submission JSON object for listing-selection tests.
+    fn submission_json(id: &str, crosspost_parent: Option<serde_json::Value>) -> serde_json::Value {
+        let mut value = serde_json::json!({
+            "id": id,
+            "subreddit": "test",
+            "title": "Test",
+            "ups": 1,
+            "upvote_ratio": 1.0,
+            "selftext": "",
+            "url": "https://v.redd.it/test",
+        });
+
+        if let Some(parent) = crosspost_parent {
+            value["crosspost_parent_list"] = serde_json::json!([parent]);
+        }
+
+        value
+    }
+
+    #[test]
+    fn select_submission_prefers_the_original_over_a_crosspost() {
+        let original = submission_json("original", None);
+        let crosspost = submission_json("crosspost", Some(original.clone()));
+
+        let listing: Item = serde_json::from_value(serde_json::json!({
+            "kind": "Listing",
+            "data": {
+                "children": [
+                    { "kind": "t3", "data": crosspost },
+                    { "kind": "t3", "data": original },
+                ],
+            },
+        }))
+        .expect("the listing should deserialize");
+
+        let selected = select_submission(listing)
+            .expect("the listing should parse")
+            .expect("a submission should be selected");
+
+        assert_eq!(selected.id.as_deref(), Some("original"));
+    }
+
+    #[test]
+    fn select_submission_falls_back_to_a_crosspost() {
+        let parent = submission_json("parent", None);
+        let crosspost = submission_json("crosspost", Some(parent));
+
+        let listing: Item = serde_json::from_value(serde_json::json!({
+            "kind": "Listing",
+            "data": {
+                "children": [
+                    { "kind": "t3", "data": crosspost },
+                ],
+            },
+        }))
+        .expect("the listing should deserialize");
+
+        let selected = select_submission(listing)
+            .expect("the listing should parse")
+            .expect("a submission should be selected");
+
+        assert_eq!(selected.id.as_deref(), Some("crosspost"));
+    }
+
+    #[test]
+    fn select_submission_returns_none_for_an_empty_listing() {
+        let listing: Item = serde_json::from_value(serde_json::json!({
+            "kind": "Listing",
+            "data": { "children": [] },
+        }))
+        .expect("the listing should deserialize");
+
+        assert!(
+            select_submission(listing)
+                .expect("the listing should parse")
+                .is_none()
+        );
     }
 
     #[test]
@@ -496,6 +705,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn user_shortened_link_url_accepts_names_and_ids_and_rejects_crafted_segments() {
+        assert_eq!(
+            user_shortened_link_url("some_user", "dmwUYLKTjd").unwrap(),
+            "https://www.reddit.com/u/some_user/s/dmwUYLKTjd"
+        );
+        assert_eq!(
+            user_shortened_link_url("some-user", "dmwUYLKTjd").unwrap(),
+            "https://www.reddit.com/u/some-user/s/dmwUYLKTjd"
+        );
+
+        assert!(matches!(
+            user_shortened_link_url("a/b", "dmwUYLKTjd"),
+            Err(Error::InvalidUsername)
+        ));
+        assert!(matches!(
+            user_shortened_link_url("some_user", "t3_dmwUYLKTjd"),
+            Err(Error::InvalidId)
+        ));
+
+        for segment in CRAFTED_SEGMENTS {
+            assert!(
+                matches!(
+                    user_shortened_link_url("some_user", segment),
+                    Err(Error::InvalidId)
+                ),
+                "{segment:?} should be rejected"
+            );
+        }
+    }
+
     /// The public methods reject a crafted segment before any token or HTTP work, so the mapped
     /// error reaches the caller instead of a request to an unintended path.
     #[tokio::test]
@@ -517,6 +757,16 @@ mod tests {
         ));
         assert!(matches!(
             client.resolve_shortened_link("linuxmemes", "a?x").await,
+            Err(Error::InvalidId)
+        ));
+        assert!(matches!(
+            client
+                .resolve_user_shortened_link("../x", "dmwUYLKTjd")
+                .await,
+            Err(Error::InvalidUsername)
+        ));
+        assert!(matches!(
+            client.resolve_user_shortened_link("some_user", "a?x").await,
             Err(Error::InvalidId)
         ));
     }

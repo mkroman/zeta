@@ -126,25 +126,34 @@ impl Reddit {
                     send_reply(client, channel, plain_reply(video_reply(&err)))?;
                 }
             },
-            Link::Shortened { id, subreddit } => {
-                match self.client.resolve_shortened_link(&subreddit, &id).await {
-                    Ok(link) => {
-                        if let Err(e) = Box::pin(self.process_url(link, channel, client)).await {
-                            warn!(
-                                exception.message = %Chain(&e),
-                                "failed to process resolved link"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            exception.message = %Chain(&err),
-                            "could not resolve the reddit shortened link"
-                        );
-
-                        send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
-                    }
+            Link::Image(path) => match self.client.image(&path).await {
+                Ok(submission) => {
+                    self.process_fetched_submission(submission, &path, channel, client)
+                        .await?;
                 }
+                Err(err) => {
+                    warn!(
+                        exception.message = %Chain(&err),
+                        "could not resolve the reddit image link"
+                    );
+
+                    send_reply(client, channel, plain_reply(image_reply(&err)))?;
+                }
+            },
+            Link::Shortened { id, subreddit } => {
+                let resolved = self.client.resolve_shortened_link(&subreddit, &id).await;
+
+                self.process_shortened_link(resolved, channel, client)
+                    .await?;
+            }
+            Link::UserShortened { id, username } => {
+                let resolved = self
+                    .client
+                    .resolve_user_shortened_link(&username, &id)
+                    .await;
+
+                self.process_shortened_link(resolved, channel, client)
+                    .await?;
             }
             Link::Subreddit(subreddit) => {
                 match self.client.subreddit_about_info(&subreddit).await {
@@ -162,6 +171,35 @@ impl Reddit {
                 }
             }
             _ => {}
+        }
+
+        Ok(())
+    }
+
+    /// Processes the outcome of resolving a shortened link.
+    async fn process_shortened_link(
+        &self,
+        resolved: Result<Link, RedditError>,
+        channel: &str,
+        client: &Client,
+    ) -> Result<(), Error> {
+        match resolved {
+            Ok(link) => {
+                if let Err(e) = Box::pin(self.process_url(link, channel, client)).await {
+                    warn!(
+                        exception.message = %Chain(&e),
+                        "failed to process resolved link"
+                    );
+                }
+            }
+            Err(err) => {
+                warn!(
+                    exception.message = %Chain(&err),
+                    "could not resolve the reddit shortened link"
+                );
+
+                send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
+            }
         }
 
         Ok(())
@@ -261,9 +299,21 @@ fn video_reply(error: &RedditError) -> String {
     const CONTEXT: &str = "could not resolve the video link";
 
     match error {
-        RedditError::InvalidId
-        | RedditError::VideoRedirect
-        | RedditError::VideoRedirectsToNonSubmission => format!("{CONTEXT}: {error}"),
+        RedditError::InvalidId | RedditError::SubmissionNotFound => {
+            format!("{CONTEXT}: {error}")
+        }
+        _ => CONTEXT.to_owned(),
+    }
+}
+
+/// Formats a failed image lookup.
+fn image_reply(error: &RedditError) -> String {
+    const CONTEXT: &str = "could not resolve the image link";
+
+    match error {
+        RedditError::InvalidImagePath | RedditError::SubmissionNotFound => {
+            format!("{CONTEXT}: {error}")
+        }
         _ => CONTEXT.to_owned(),
     }
 }
@@ -275,7 +325,8 @@ fn short_link_reply(error: &RedditError) -> String {
     match error {
         RedditError::RedirectRedditLink
         | RedditError::InvalidId
-        | RedditError::InvalidSubreddit => format!("{CONTEXT}: {error}"),
+        | RedditError::InvalidSubreddit
+        | RedditError::InvalidUsername => format!("{CONTEXT}: {error}"),
         _ => CONTEXT.to_owned(),
     }
 }
@@ -391,13 +442,16 @@ mod tests {
             "could not resolve the video link: invalid reddit id"
         );
         assert_eq!(
-            video_reply(&RedditError::VideoRedirect),
-            "could not resolve the video link: video did not redirect to a reddit submission"
+            video_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the video link: submission not found"
         );
         assert_eq!(
-            video_reply(&RedditError::VideoRedirectsToNonSubmission),
-            "could not resolve the video link: the video link redirects to something other than a \
-             submission"
+            image_reply(&RedditError::InvalidImagePath),
+            "could not resolve the image link: invalid reddit image path"
+        );
+        assert_eq!(
+            image_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the image link: submission not found"
         );
         assert_eq!(
             short_link_reply(&RedditError::RedirectRedditLink),
@@ -407,6 +461,10 @@ mod tests {
         assert_eq!(
             short_link_reply(&RedditError::InvalidSubreddit),
             "could not resolve the shortened link: invalid subreddit name"
+        );
+        assert_eq!(
+            short_link_reply(&RedditError::InvalidUsername),
+            "could not resolve the shortened link: invalid username"
         );
     }
 
@@ -425,6 +483,10 @@ mod tests {
             "could not resolve the video link"
         );
         assert_eq!(
+            image_reply(&RedditError::InvalidResponse),
+            "could not resolve the image link"
+        );
+        assert_eq!(
             short_link_reply(&RedditError::InvalidResponse),
             "could not resolve the shortened link"
         );
@@ -438,11 +500,19 @@ mod tests {
             "could not fetch the submission details"
         );
         assert_eq!(
-            video_reply(&RedditError::SubmissionNotFound),
+            video_reply(&RedditError::SubredditNotFound),
             "could not resolve the video link"
         );
         assert_eq!(
+            image_reply(&RedditError::InvalidId),
+            "could not resolve the image link"
+        );
+        assert_eq!(
             short_link_reply(&RedditError::SubmissionNotFound),
+            "could not resolve the shortened link"
+        );
+        assert_eq!(
+            short_link_reply(&RedditError::InvalidImagePath),
             "could not resolve the shortened link"
         );
     }

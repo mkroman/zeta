@@ -50,6 +50,13 @@ pub enum Link {
         /// The subreddit.
         subreddit: String,
     },
+    /// A shortened user link (e.g. `/u/<username>/s/<id>` or `/user/<username>/s/<id>`)
+    UserShortened {
+        /// The unique id of the shortened URL.
+        id: String,
+        /// The username.
+        username: String,
+    },
     /// Link to a specific submission in a specific subreddit.
     ///
     /// E.g.: `/r/europe/comments/1ngmbks/a_street_in_bologna/`
@@ -146,6 +153,13 @@ impl Submission {
             .as_deref()
             .or(video.hls_url.as_deref())
             .or(video.fallback_url.as_deref())
+    }
+
+    /// Returns whether the submission is a crosspost of another submission.
+    pub(crate) fn is_crosspost(&self) -> bool {
+        self.crosspost_parent_list
+            .as_ref()
+            .is_some_and(|parents| !parents.is_empty())
     }
 
     /// Returns the hosted video details of the submission, if any.

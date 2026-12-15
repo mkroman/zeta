@@ -29,15 +29,21 @@ pub enum Error {
     /// The subreddit does not exist.
     #[error("subreddit not found")]
     SubredditNotFound,
-    /// The submission does not exist.
+    /// The submission does not exist or no submission has the linked media.
     #[error("submission not found")]
     SubmissionNotFound,
+    /// The image path is not a valid i.redd.it image path.
+    #[error("invalid reddit image path")]
+    InvalidImagePath,
     /// The submission, comment, or video id is not a valid Reddit id.
     #[error("invalid reddit id")]
     InvalidId,
     /// The subreddit name is not a valid Reddit subreddit name.
     #[error("invalid subreddit name")]
     InvalidSubreddit,
+    /// The username is not a valid Reddit username.
+    #[error("invalid username")]
+    InvalidUsername,
     /// The server responded with an error status code.
     #[error("http error: {0}")]
     Http(#[source] RequestError),
@@ -62,10 +68,4 @@ pub enum Error {
     /// The response `Location` header is not a valid url.
     #[error("the response location header is not a valid url")]
     LocationHeaderUrl(#[source] ParseError),
-    /// The video link did not redirect to a reddit submission.
-    #[error("video did not redirect to a reddit submission")]
-    VideoRedirect,
-    /// The video link redirects to something other than a submission.
-    #[error("the video link redirects to something other than a submission")]
-    VideoRedirectsToNonSubmission,
 }

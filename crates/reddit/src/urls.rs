@@ -12,6 +12,7 @@ use crate::Link;
 /// accepts is never left unsubscribed — or subscribed without being handled.
 pub const URL_HOSTS: &[&str] = &[
     "i.redd.it",
+    "np.reddit.com",
     "oauth.reddit.com",
     "old.reddit.com",
     "preview.redd.it",
@@ -28,9 +29,10 @@ pub fn classify_reddit_url(url: &Url) -> Option<Link> {
         Some("v.redd.it" | "i.redd.it" | "preview.redd.it" | "redd.it") => {
             classify_redd_it_url(url)
         }
-        Some("reddit.com" | "www.reddit.com" | "old.reddit.com" | "oauth.reddit.com") => {
-            classify_reddit_com_url(url)
-        }
+        Some(
+            "reddit.com" | "www.reddit.com" | "old.reddit.com" | "oauth.reddit.com"
+            | "np.reddit.com",
+        ) => classify_reddit_com_url(url),
         _ => None,
     }
 }
@@ -62,6 +64,14 @@ pub(crate) fn is_subreddit(segment: &str) -> bool {
 #[must_use]
 pub(crate) fn is_username(segment: &str) -> bool {
     zeta_url::is_identifier(segment, USERNAME_ALLOWED)
+}
+
+/// Returns whether `path` is a valid i.redd.it image path — a single file name under `/`.
+#[must_use]
+pub(crate) fn is_image_path(path: &str) -> bool {
+    path.strip_prefix('/').is_some_and(|file_name| {
+        file_name != "." && file_name != ".." && zeta_url::is_identifier(file_name, "._-")
+    })
 }
 
 /// Parses reddit.com URLs
@@ -107,16 +117,48 @@ pub(crate) fn classify_reddit_com_url(url: &Url) -> Option<Link> {
                 subreddit: (*subreddit).to_string(),
             })
         }
-        // /comments/<id>[/]
-        ["comments", id] if is_id(id) => Some(Link::CommentsPage {
+        // /u/<username>/s/<id>[/] and /user/<username>/s/<id>[/]
+        ["u" | "user", username, "s", id] if is_username(username) && is_id(id) => {
+            Some(Link::UserShortened {
+                id: (*id).to_string(),
+                username: (*username).to_string(),
+            })
+        }
+        // /comments/<id>[/], /comments/<id>/<title_slug>[/], and
+        // /comments/<id>/<title_slug>/<comment_id>[/]
+        ["comments", id] | ["comments", id, _] if is_id(id) => Some(Link::CommentsPage {
             id: (*id).to_string(),
         }),
+        ["comments", id, _, comment_id] if is_id(id) && is_id(comment_id) => {
+            Some(Link::CommentsPage {
+                id: (*id).to_string(),
+            })
+        }
+        // /media?url=<encoded reddit media url>
+        ["media"] => classify_media_wrapper(url),
         // /gallery/<id>
         ["gallery", id] if is_id(id) => Some(Link::Gallery((*id).to_string())),
         // /video/<id>
         ["video", id] if is_id(id) => Some(Link::Video((*id).to_string())),
-        // /user/<name>[/]
-        ["user", username] if is_username(username) => Some(Link::User((*username).to_string())),
+        // /user/<name>[/] and /u/<name>[/]
+        ["user" | "u", username] if is_username(username) => {
+            Some(Link::User((*username).to_string()))
+        }
+        _ => None,
+    }
+}
+
+/// Parses a `/media?url=…` wrapper pointing at a Reddit-hosted media URL.
+fn classify_media_wrapper(url: &Url) -> Option<Link> {
+    let encoded = zeta_url::query_param(url, "url")?;
+    let inner = Url::parse(encoded.as_ref()).ok()?;
+
+    if !matches!(inner.scheme(), "http" | "https") {
+        return None;
+    }
+
+    match inner.host_str()? {
+        "i.redd.it" | "preview.redd.it" | "v.redd.it" => classify_reddit_url(&inner),
         _ => None,
     }
 }
@@ -124,7 +166,7 @@ pub(crate) fn classify_reddit_com_url(url: &Url) -> Option<Link> {
 /// Parses redd.it URLs
 fn classify_redd_it_url(url: &Url) -> Option<Link> {
     match url.host_str() {
-        Some("i.redd.it") => Some(Link::Image(url.path().to_string())),
+        Some("i.redd.it") => is_image_path(url.path()).then(|| Link::Image(url.path().to_string())),
         Some("v.redd.it") => url
             .path_segments()
             .and_then(|mut segment| segment.next())
@@ -183,8 +225,15 @@ mod tests {
             &[
                 "https://www.reddit.com/user/cealild/",
                 "https://www.reddit.com/user/cealild",
+                "https://www.reddit.com/u/cealild/",
+                "https://www.reddit.com/u/cealild",
             ],
             Some(&Link::User("cealild".to_string())),
+        );
+
+        assert_classifies(
+            &["https://np.reddit.com/r/interestingasfuck/"],
+            Some(&Link::Subreddit("interestingasfuck".to_string())),
         );
 
         assert_classifies(
@@ -216,6 +265,10 @@ mod tests {
             &[
                 "https://www.reddit.com/comments/1nh144u/",
                 "https://www.reddit.com/comments/1nh144u",
+                "https://www.reddit.com/comments/1nh144u/germany_are_2025_eurobasket_champions/",
+                "https://www.reddit.com/comments/1nh144u/germany_are_2025_eurobasket_champions",
+                "https://www.reddit.com/comments/1nh144u/germany_are_2025_eurobasket_champions/ne86mgl/",
+                "https://np.reddit.com/comments/1nh144u",
             ],
             Some(&Link::CommentsPage {
                 id: "1nh144u".to_string(),
@@ -234,6 +287,18 @@ mod tests {
             &["https://www.reddit.com/r/linuxmemes/s/dmwUYLKTjd"],
             Some(&Link::Shortened {
                 subreddit: "linuxmemes".to_string(),
+                id: "dmwUYLKTjd".to_string(),
+            }),
+        );
+
+        assert_classifies(
+            &[
+                "https://www.reddit.com/u/some_user/s/dmwUYLKTjd",
+                "https://www.reddit.com/user/some_user/s/dmwUYLKTjd/",
+                "https://np.reddit.com/u/some_user/s/dmwUYLKTjd",
+            ],
+            Some(&Link::UserShortened {
+                username: "some_user".to_string(),
                 id: "dmwUYLKTjd".to_string(),
             }),
         );
@@ -315,12 +380,20 @@ mod tests {
                 "https://www.reddit.com/r/rust/comments/1nh144u%2Fextra",
                 "https://www.reddit.com/r/rust/comments/1nh144u%3Ffoo",
                 "https://www.reddit.com/r/rust/s/dmwUYLKTjd%2Fextra",
+                "https://www.reddit.com/u/rust%2Fmemes/s/dmwUYLKTjd",
+                "https://www.reddit.com/user/rust%2Fmemes/s/dmwUYLKTjd",
                 "https://www.reddit.com/comments/1nh144u%3Ffoo",
+                "https://www.reddit.com/comments/1nh144u/title/%2F",
+                "https://www.reddit.com/media?url=https%3A%2F%2Fexample.com%2Ffile.png",
                 "https://www.reddit.com/gallery/1nj9601%23frag",
                 "https://www.reddit.com/video/%2F",
                 "https://www.reddit.com/video/%2e%2e",
                 "https://www.reddit.com/user/a%2Fb",
                 "https://v.redd.it/b2l87x1pyn7h1%2Fextra",
+                "https://i.redd.it/%2F",
+                "https://i.redd.it/a%2Fb.jpeg",
+                "https://i.redd.it/a%20b.jpeg",
+                "https://i.redd.it/",
                 "https://redd.it/1nh144u%2Fextra",
             ],
             None,
@@ -339,6 +412,7 @@ mod tests {
             ("www.reddit.com", "/r/rust"),
             ("old.reddit.com", "/r/rust"),
             ("oauth.reddit.com", "/r/rust"),
+            ("np.reddit.com", "/r/rust"),
         ];
 
         assert_eq!(cases.len(), URL_HOSTS.len());
@@ -357,7 +431,10 @@ mod tests {
     #[test]
     fn parse_media_urls() {
         assert_classifies(
-            &["https://i.redd.it/gvjukykex8pf1.jpeg"],
+            &[
+                "https://i.redd.it/gvjukykex8pf1.jpeg",
+                "https://i.redd.it/gvjukykex8pf1.jpeg?width=108",
+            ],
             Some(&Link::Image("/gvjukykex8pf1.jpeg".to_string())),
         );
 
@@ -374,6 +451,26 @@ mod tests {
                 "https://v.redd.it/b2l87x1pyn7h1/",
             ],
             Some(&Link::Video("b2l87x1pyn7h1".to_string())),
+        );
+
+        assert_classifies(
+            &[
+                "https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Fgvjukykex8pf1.jpeg",
+                "https://np.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Fgvjukykex8pf1.jpeg",
+            ],
+            Some(&Link::Image("/gvjukykex8pf1.jpeg".to_string())),
+        );
+
+        assert_classifies(
+            &["https://www.reddit.com/media?url=https%3A%2F%2Fv.redd.it%2Fb2l87x1pyn7h1"],
+            Some(&Link::Video("b2l87x1pyn7h1".to_string())),
+        );
+
+        assert_classifies(
+            &[
+                "https://www.reddit.com/media?url=https%3A%2F%2Fpreview.redd.it%2Fnry00uecp5pf1.png%3Fwidth%3D1497",
+            ],
+            Some(&Link::Preview("/nry00uecp5pf1.png?width=1497".to_string())),
         );
     }
 }
