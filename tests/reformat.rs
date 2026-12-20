@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use core::cell::RefCell;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use rink_core::output::fmt::{FmtToken, Span, TokenFmt};
 use rink_core::Context;
 
@@ -13,7 +13,7 @@ thread_local! {
         // Use a fixed time, this one is the timestamp of the first
         // commit to Rink (in -04:00 originally, but use local time here
         // for determinism.)
-        let date: Zoned = "2016-08-02 15:33:19[America/New_York]".parse().unwrap();
+        let date: ZonedDateTime = "2016-08-02 15:33:19[America/New_York]".parse().unwrap();
         ctx.set_time(date.into());
         ctx.use_humanize = true;
         RefCell::new(ctx)

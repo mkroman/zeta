@@ -4,7 +4,7 @@
 
 use crate::types::DateTime;
 use core::fmt;
-use jiff::{RoundMode, Span, Unit, ZonedDifference};
+use jiff::{RoundMode, Span, Unit, ZonedDateTimeDifference};
 
 #[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Debug, Hash)]
 pub(crate) struct ApproxDuration {
@@ -18,7 +18,7 @@ impl ApproxDuration {
     }
 
     pub(crate) fn between(date: &DateTime, now: &DateTime) -> ApproxDuration {
-        let difference = ZonedDifference::new(&now.dt)
+        let difference = ZonedDateTimeDifference::new(&now.dt)
             .smallest(Unit::Nanosecond)
             .largest(Unit::Year)
             .mode(RoundMode::Trunc);
@@ -143,10 +143,10 @@ impl fmt::Display for ApproxDuration {
 mod tests {
     use crate::types::{humanize::ApproxDuration, DateTime};
     use alloc::format;
-    use jiff::{Span, Unit, Zoned};
+    use jiff::{Span, Unit, ZonedDateTime};
 
     fn dt(input: &str) -> DateTime {
-        input.parse::<Zoned>().unwrap().into()
+        input.parse::<ZonedDateTime>().unwrap().into()
     }
 
     #[test]

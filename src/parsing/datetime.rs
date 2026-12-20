@@ -13,7 +13,7 @@ use core::iter::Peekable;
 use jiff::civil::{Date, Era, ISOWeekDate, Time, Weekday};
 use jiff::fmt::strtime::Meridiem;
 use jiff::tz::Offset;
-use jiff::{SignedDuration, Span, Unit, Zoned};
+use jiff::{SignedDuration, Span, Unit, ZonedDateTime};
 
 fn parse_fixed(value: &str, digits: usize) -> Option<i32> {
     if digits != 0 && value.len() != digits {
@@ -580,7 +580,7 @@ fn attempt(
         (None, None) => return Err(("Can't make a valid datetime".to_owned(), count)),
     };
 
-    let mut zoned: Zoned = match dt.to_zoned(tz) {
+    let mut zoned: ZonedDateTime = match dt.to_zoned_datetime(tz) {
         Ok(zoned) => zoned,
         Err(err) => return Err((err.to_string(), count)),
     };
@@ -1393,7 +1393,7 @@ mod tests {
     }
 
     fn dt(input: &str) -> DateTime {
-        input.parse::<Zoned>().unwrap().into()
+        input.parse::<ZonedDateTime>().unwrap().into()
     }
 
     fn now_plus_xy(value: i32, unit: &str) -> [DateToken; 4] {

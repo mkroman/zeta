@@ -6,13 +6,13 @@ use crate::types::humanize::ApproxDuration;
 use alloc::format;
 use alloc::string::String;
 use core::{fmt, ops};
-use jiff::{SignedDuration, Timestamp, Zoned};
+use jiff::{SignedDuration, Timestamp, ZonedDateTime};
 
 pub use jiff::tz::TimeZone;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DateTime {
-    pub(crate) dt: Zoned,
+    pub(crate) dt: ZonedDateTime,
 }
 
 impl DateTime {
@@ -60,14 +60,16 @@ impl DateTime {
     }
 
     pub fn now() -> DateTime {
-        DateTime { dt: Zoned::now() }
+        DateTime {
+            dt: ZonedDateTime::now(),
+        }
     }
 
     pub fn from_millis_local(millis: i64) -> DateTime {
         DateTime {
             dt: Timestamp::new(millis / 1000, ((millis % 1000) * 1000_000) as i32)
                 .unwrap()
-                .to_zoned(TimeZone::system()),
+                .to_zoned_datetime(TimeZone::system()),
         }
     }
 
@@ -75,7 +77,7 @@ impl DateTime {
         DateTime {
             dt: Timestamp::new(millis / 1000, ((millis % 1000) * 1000_000) as i32)
                 .unwrap()
-                .to_zoned(TimeZone::UTC),
+                .to_zoned_datetime(TimeZone::UTC),
         }
     }
 
@@ -91,7 +93,7 @@ impl DateTime {
 impl Default for DateTime {
     fn default() -> Self {
         DateTime {
-            dt: Timestamp::UNIX_EPOCH.to_zoned(TimeZone::system()),
+            dt: Timestamp::UNIX_EPOCH.to_zoned_datetime(TimeZone::system()),
         }
     }
 }
@@ -110,8 +112,8 @@ impl<'a> ops::Sub for &'a DateTime {
     }
 }
 
-impl From<Zoned> for DateTime {
-    fn from(value: Zoned) -> Self {
+impl From<ZonedDateTime> for DateTime {
+    fn from(value: ZonedDateTime) -> Self {
         DateTime { dt: value }
     }
 }

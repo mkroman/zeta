@@ -3,7 +3,7 @@
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
 use core::fmt;
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use rink_core::output::fmt::FmtToken::{self, *};
 use rink_core::output::fmt::{Span, TokenFmt};
 use rink_core::parsing::text_query;
@@ -52,7 +52,7 @@ thread_local! {
     static CONTEXT: Context = {
         let mut ctx = simple_context().unwrap();
         ctx.use_humanize = false;
-        let date: Zoned = "2016-08-02 15:33:19[America/New_York]".parse().unwrap();
+        let date: ZonedDateTime = "2016-08-02 15:33:19[America/New_York]".parse().unwrap();
         ctx.set_time(date.into());
         ctx
     };

@@ -19,7 +19,7 @@ num-bigint = { version = "0.4", features = ["serde"] }
 num-rational = { version = "0.4", features = ["serde"] }
 num-integer = "0.1"
 num-traits = "0.2"
-jiff = "0.2.15"
+jiff = "1"
 strsim = "0.10.0"
 serde = { version = "1", features = ["rc"], default-features = false }
 serde_json = { version = "1", optional = true }
