@@ -641,7 +641,7 @@ pub fn to_duration(num: &Number) -> Result<SignedDuration, String> {
     if num.unit != Dimensionality::base_unit(BaseUnit::new("s")) {
         return Err("Expected seconds".to_string());
     }
-    let max = Numeric::from(i64::max_value());
+    let max = Numeric::from(i64::MAX);
     if num.value.abs() > max {
         return Err(format!(
             "Implementation error: Duration is too large, max is 2^63 seconds",

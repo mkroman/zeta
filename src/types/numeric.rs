@@ -108,7 +108,7 @@ impl Numeric {
         match *self {
             Numeric::Rational(ref rational) => (&rational.numer() / &rational.denom()).as_int(),
             Numeric::Float(f) => {
-                if !f.is_nan() && !f.is_infinite() && f.abs() < i64::max_value() as f64 {
+                if !f.is_nan() && !f.is_infinite() && f.abs() < i64::MAX as f64 {
                     Some(f as i64)
                 } else {
                     None
