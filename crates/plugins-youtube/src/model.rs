@@ -61,6 +61,20 @@ pub struct Video {
     pub live_streaming_details: Option<LiveStreamingDetails>,
 }
 
+impl Video {
+    /// Returns the total view count as a number, or `None` when views are hidden, absent, or
+    /// not a valid non-negative integer.
+    #[must_use]
+    pub fn view_count(&self) -> Option<u64> {
+        self.statistics
+            .as_ref()?
+            .view_count
+            .as_deref()?
+            .parse()
+            .ok()
+    }
+}
+
 /// Search Result.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
