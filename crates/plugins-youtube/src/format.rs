@@ -57,14 +57,20 @@ impl YouTube {
                 category.snippet.title.as_str()
             });
 
-        let view_count = video
-            .statistics
-            .as_ref()
-            .and_then(|s| str::parse::<u64>(&s.view_count).ok())
-            .unwrap_or(0);
-
-        format_video_message(video, category, view_count)
+        format_video_message(video, category, video.view_count())
     }
+}
+
+/// Formats the ` with <count> view(s)` suffix, or an empty string when `view_count` is unknown.
+#[must_use]
+fn format_view_count(view_count: Option<u64>) -> String {
+    view_count.map_or_else(String::new, |count| {
+        format!(
+            "\x0310 with\x0f {}\x0310 {}",
+            text::format_number(count),
+            text::pluralize_noun(count, "view"),
+        )
+    })
 }
 
 /// Decodes HTML entities in an API text field and unstyles it for an IRC reply.
@@ -119,10 +125,17 @@ pub(crate) fn video_error_reply(error: &Error) -> String {
 
 /// Formats the message describing `video`, using the resolved `category` and `view_count`.
 ///
-/// Live and upcoming streams are described as live streams along with their category and
-/// current number of concurrent viewers (falling back to the total view count when
-/// unavailable), while regular videos include only their duration.
-pub(crate) fn format_video_message(video: &Video, category: &str, view_count: u64) -> String {
+/// Live and upcoming broadcasts — including premieres, which the API reports as `"live"` or
+/// `"upcoming"` — are described as live streams along with their category and current number
+/// of concurrent viewers (falling back to the total `view_count` when unavailable), while
+/// regular videos include only their duration. When no viewer or view count is available
+/// (`view_count` is `None` and, for live streams, `concurrentViewers` is too), the count is
+/// omitted rather than reported as zero.
+pub(crate) fn format_video_message(
+    video: &Video,
+    category: &str,
+    view_count: Option<u64>,
+) -> String {
     let snippet = video.snippet.as_ref();
     let title = snippet.map_or_else(|| "‽".to_string(), |s| sanitize_html(&s.title));
     let channel_name = snippet.map_or_else(
@@ -130,8 +143,6 @@ pub(crate) fn format_video_message(video: &Video, category: &str, view_count: u6
         |s| sanitize_html(&s.channel_title),
     );
     let category = sanitize_html(category);
-    let view_count_formatted = text::format_number(view_count);
-    let view_noun = text::pluralize_noun(view_count, "view");
 
     let is_live_stream =
         snippet.is_some_and(|s| matches!(s.live_broadcast_content.as_str(), "live" | "upcoming"));
@@ -153,21 +164,27 @@ pub(crate) fn format_video_message(video: &Video, category: &str, view_count: u6
             ));
         }
 
+        let views = format_view_count(view_count);
         return plain_reply(format_args!(
             "“\x0f{title}\x0310” is {article}\x0f {category}\x0310 live stream by\x0f \
-             {channel_name}\x0310 with\x0f {view_count_formatted}\x0310 {view_noun}",
+             {channel_name}{views}",
         ));
     }
 
+    // Premieres omit `duration` and zero-length broadcasts report `P0D`; in both cases the
+    // length is not known (or not yet processed) rather than an actual zero-second video.
     let duration = video
         .content_details
         .as_ref()
-        .and_then(|details| duration::parse_iso8601_duration(&details.duration))
+        .and_then(|details| details.duration.as_deref())
+        .and_then(duration::parse_iso8601_duration)
+        .filter(|duration| !duration.is_zero())
         .map_or_else(|| "unknown duration".to_string(), duration::format_duration);
     let article = text::indefinite_article(&duration);
+    let views = format_view_count(view_count);
 
     plain_reply(format_args!(
         "“\x0f{title}\x0310” is {article}\x0f {duration}\x0310 video by\x0f \
-         {channel_name}\x0310 with\x0f {view_count_formatted}\x0310 {view_noun}",
+         {channel_name}{views}",
     ))
 }

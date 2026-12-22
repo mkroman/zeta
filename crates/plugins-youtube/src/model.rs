@@ -21,7 +21,9 @@ pub struct Snippet {
 #[serde(rename_all = "camelCase")]
 pub struct Statistics {
     /// The number of times the video has been viewed, as a decimal string.
-    pub view_count: String,
+    ///
+    /// Omitted when views are disabled or hidden by the uploader.
+    pub view_count: Option<String>,
 }
 
 /// Details about the content of a video, such as its duration.
@@ -29,14 +31,19 @@ pub struct Statistics {
 #[serde(rename_all = "camelCase")]
 pub struct ContentDetails {
     /// The video duration as an ISO 8601 duration string (e.g. `PT4M13S`).
-    pub duration: String,
+    ///
+    /// Live broadcasts with zero duration return `P0D`, while upcoming and active live
+    /// premieres omit this property.
+    pub duration: Option<String>,
 }
 
 /// Details about a live stream.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveStreamingDetails {
-    /// The number of concurrent viewers, present while the stream is live.
+    /// The number of concurrent viewers, present while the broadcast has active viewers and
+    /// the owner has not hidden the view count. Also absent for many premieres and for
+    /// completed broadcasts.
     pub concurrent_viewers: Option<String>,
 }
 
@@ -52,6 +59,20 @@ pub struct Video {
     pub content_details: Option<ContentDetails>,
     /// The video's live streaming details, present for live and upcoming streams.
     pub live_streaming_details: Option<LiveStreamingDetails>,
+}
+
+impl Video {
+    /// Returns the total view count as a number, or `None` when views are hidden, absent, or
+    /// not a valid non-negative integer.
+    #[must_use]
+    pub fn view_count(&self) -> Option<u64> {
+        self.statistics
+            .as_ref()?
+            .view_count
+            .as_deref()?
+            .parse()
+            .ok()
+    }
 }
 
 /// Search Result.

@@ -1,0 +1,42 @@
+{
+  "kind": "youtube#videoListResponse",
+  "etag": "Wt2Yf9KumKrtu3ecbbaWV_-lDhw",
+  "items": [
+    {
+      "kind": "youtube#video",
+      "etag": "rvt88d0504VsjkiiF_7YlU7Mc6Y",
+      "id": "zJhxwS2OgvA",
+      "snippet": {
+        "publishedAt": "2026-12-22T17:00:10Z",
+        "channelId": "UCVSHXNNBitaPd5lYz48--yg",
+        "title": "We Built Something Drones Should Be Afraid Of...",
+        "channelTitle": "Test Channel",
+        "categoryId": "28",
+        "liveBroadcastContent": "live"
+      },
+      "statistics": {
+        "viewCount": "0",
+        "likeCount": "850",
+        "favoriteCount": "0",
+        "commentCount": "0"
+      },
+      "contentDetails": {
+        "dimension": "2d",
+        "definition": "hd",
+        "caption": "false",
+        "licensedContent": false,
+        "projection": "rectangular"
+      },
+      "liveStreamingDetails": {
+        "actualStartTime": "2026-12-22T17:00:10Z",
+        "scheduledStartTime": "2026-12-22T17:00:00Z",
+        "concurrentViewers": "1234",
+        "activeLiveChatId": "Cg0KC2V4YW1wbGUtcGx0ZxILZHVtbXk0OWtfRA"
+      }
+    }
+  ],
+  "pageInfo": {
+    "totalResults": 1,
+    "resultsPerPage": 1
+  }
+}

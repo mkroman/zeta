@@ -24,6 +24,7 @@ zeta-plugin = { workspace = true, features = ["http"] }
 zeta-utils = { workspace = true }
 
 [dev-dependencies]
+serde_json.workspace = true
 zeta-test-support = { workspace = true, features = ["context", "http"] }
 
 [lints]

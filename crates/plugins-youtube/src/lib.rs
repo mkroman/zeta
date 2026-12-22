@@ -3,7 +3,8 @@
 //! Video links — `youtube.com/watch?v=<id>`, `youtube.com/shorts/<id>`, and `youtu.be/<id>` —
 //! are resolved through the YouTube Data API v3 and replied to with the title, duration,
 //! category, channel, and view count; live and upcoming streams are described as such along
-//! with their concurrent viewer count (falling back to the total view count). Playlist,
+//! with their concurrent viewer count (falling back to the total view count). View and viewer
+//! counts are omitted when hidden by the uploader or otherwise unavailable. Playlist,
 //! channel, and handle URLs are parsed but deliberately left to other plugins.
 //!
 //! The `.yt <query>` command searches YouTube and posts the top video's title with a `watch?v=`
