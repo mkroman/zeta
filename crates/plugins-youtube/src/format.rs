@@ -60,7 +60,8 @@ impl YouTube {
         let view_count = video
             .statistics
             .as_ref()
-            .and_then(|s| str::parse::<u64>(&s.view_count).ok())
+            .and_then(|s| s.view_count.as_deref())
+            .and_then(|count| count.parse::<u64>().ok())
             .unwrap_or(0);
 
         format_video_message(video, category, view_count)
@@ -119,9 +120,10 @@ pub(crate) fn video_error_reply(error: &Error) -> String {
 
 /// Formats the message describing `video`, using the resolved `category` and `view_count`.
 ///
-/// Live and upcoming streams are described as live streams along with their category and
-/// current number of concurrent viewers (falling back to the total view count when
-/// unavailable), while regular videos include only their duration.
+/// Live and upcoming broadcasts — including premieres, which the API reports as `"live"` or
+/// `"upcoming"` — are described as live streams along with their category and current number
+/// of concurrent viewers (falling back to the total view count when unavailable), while
+/// regular videos include only their duration.
 pub(crate) fn format_video_message(video: &Video, category: &str, view_count: u64) -> String {
     let snippet = video.snippet.as_ref();
     let title = snippet.map_or_else(|| "‽".to_string(), |s| sanitize_html(&s.title));
@@ -159,10 +161,14 @@ pub(crate) fn format_video_message(video: &Video, category: &str, view_count: u6
         ));
     }
 
+    // Premieres omit `duration` and zero-length broadcasts report `P0D`; in both cases the
+    // length is not known (or not yet processed) rather than an actual zero-second video.
     let duration = video
         .content_details
         .as_ref()
-        .and_then(|details| duration::parse_iso8601_duration(&details.duration))
+        .and_then(|details| details.duration.as_deref())
+        .and_then(duration::parse_iso8601_duration)
+        .filter(|duration| !duration.is_zero())
         .map_or_else(|| "unknown duration".to_string(), duration::format_duration);
     let article = text::indefinite_article(&duration);
 

@@ -44,8 +44,8 @@ fn test_video(
             live_broadcast_content: live_broadcast_content.to_string(),
         }),
         statistics: None,
-        content_details: duration.map(|duration| ContentDetails {
-            duration: duration.to_string(),
+        content_details: Some(ContentDetails {
+            duration: duration.map(str::to_string),
         }),
         live_streaming_details: concurrent_viewers.map(|viewers| LiveStreamingDetails {
             concurrent_viewers: Some(viewers.to_string()),
@@ -166,4 +166,102 @@ fn formats_video_message_variants() {
         );
         assert!(formatted.contains(expected), "{case}: {formatted}");
     }
+
+    let mut missing_content_details = test_video("none", None, None);
+    missing_content_details.content_details = None;
+    assert!(
+        irc::strip_formatting(&format_video_message(&missing_content_details, "Music", 1))
+            .contains("is an unknown duration video by Test Channel with 1 view")
+    );
+
+    assert!(
+        irc::strip_formatting(&format_video_message(
+            &test_video("none", Some("P0D"), None),
+            "Music",
+            1
+        ))
+        .contains("is an unknown duration video by Test Channel with 1 view")
+    );
+}
+
+/// Deserializes a recorded `videos.list` fixture and returns its single item.
+fn video_fixture(name: &str) -> Video {
+    let json = zeta_test_support::fixture!(format!("youtube/{name}.json"));
+    let response: VideosResponse = serde_json::from_str(&json).expect("the fixture deserializes");
+
+    response
+        .items
+        .into_iter()
+        .next()
+        .expect("the fixture has one item")
+}
+
+#[test]
+fn formats_upcoming_premiere_without_duration() {
+    let video = video_fixture("premiere_upcoming");
+
+    let details = video
+        .content_details
+        .as_ref()
+        .expect("upcoming premiere has contentDetails");
+    assert_eq!(details.duration, None);
+
+    assert_eq!(
+        irc::strip_formatting(&format_video_message(&video, "Science &amp; Technology", 0)),
+        "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel with 0 views",
+    );
+}
+
+#[test]
+fn formats_live_premiere_without_duration() {
+    let video = video_fixture("premiere_live");
+
+    let details = video
+        .content_details
+        .as_ref()
+        .expect("live premiere has contentDetails");
+    assert_eq!(details.duration, None);
+
+    assert_eq!(
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology", 0)),
+        "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel with 1,234 viewers",
+    );
+}
+
+#[test]
+fn formats_live_premiere_with_hidden_view_counts() {
+    let video = video_fixture("premiere_live_hidden_views");
+
+    assert_eq!(
+        video
+            .statistics
+            .as_ref()
+            .and_then(|s| s.view_count.as_deref()),
+        None
+    );
+    assert_eq!(
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology", 0)),
+        "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel with 0 views",
+    );
+}
+
+#[test]
+fn formats_completed_premiere_as_regular_video_despite_live_details() {
+    let video = video_fixture("premiere_completed");
+
+    assert!(video.live_streaming_details.is_some());
+    assert_eq!(
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology", 4_210)),
+        "> “We Built Something Drones Should Be Afraid Of...” is a 14m 3s video by Test Channel with 4,210 views",
+    );
+}
+
+#[test]
+fn formats_live_stream_with_p0d_duration() {
+    let video = video_fixture("live_stream_p0d");
+
+    assert_eq!(
+        irc::strip_formatting(&format_video_message(&video, "News & Politics", 17_086_181)),
+        "> “News Livestream” is a News & Politics live stream by News Channel with 712 viewers",
+    );
 }

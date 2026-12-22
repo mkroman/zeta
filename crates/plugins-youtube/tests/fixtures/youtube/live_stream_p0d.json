@@ -1,0 +1,42 @@
+{
+  "kind": "youtube#videoListResponse",
+  "etag": "Wt2Yf9KumKrtu3ecbbaWV_-lDhw",
+  "items": [
+    {
+      "kind": "youtube#video",
+      "etag": "rvt88d0504VsjkiiF_7YlU7Mc6Y",
+      "id": "NvqKZHpKs-g",
+      "snippet": {
+        "publishedAt": "2026-12-20T08:00:00Z",
+        "channelId": "UCknLrEdhRCp1aegoMqRaCZg",
+        "title": "News Livestream",
+        "channelTitle": "News Channel",
+        "categoryId": "25",
+        "liveBroadcastContent": "live"
+      },
+      "statistics": {
+        "viewCount": "17086181",
+        "likeCount": "49865",
+        "favoriteCount": "0",
+        "commentCount": "0"
+      },
+      "contentDetails": {
+        "duration": "P0D",
+        "dimension": "2d",
+        "definition": "sd",
+        "caption": "false",
+        "licensedContent": false,
+        "contentRating": {},
+        "projection": "rectangular"
+      },
+      "liveStreamingDetails": {
+        "actualStartTime": "2026-12-22T13:33:28Z",
+        "concurrentViewers": "712"
+      }
+    }
+  ],
+  "pageInfo": {
+    "totalResults": 1,
+    "resultsPerPage": 1
+  }
+}
