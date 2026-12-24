@@ -72,6 +72,17 @@ The container image uses `mise.docker.toml`/`mise.docker.lock`, which pin the ch
 `cargo-chef` and `cargo-auditable` binaries; release builds use the same lock through
 `MISE_ENV=docker`. The Rust toolchain itself is managed by rustup.
 
+### TLS and release binaries
+
+All TLS in the workspace uses post-quantum-capable cryptography: `rustls` with the
+`aws-lc-rs` provider (`X25519MLKEM768`) for IRC, SQLx, DNS and plain HTTP, and
+BoringSSL with btls-sys' post-quantum patch for the browser-emulated client. `ring`
+and `native-tls`/OpenSSL are not part of the build.
+
+Tag releases publish `gnu` and static `musl` binaries for `x86_64` and `aarch64`
+Linux, plus `aarch64` macOS. The musl builds are verified to have no dynamic
+interpreter or shared-library dependencies.
+
 ## License
 
 Licensed under either of

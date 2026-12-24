@@ -14,8 +14,6 @@ ignored = ["humantime-serde"]
 [features]
 default = []
 rustls = ["kagi/rustls"]
-native-tls = ["kagi/native-tls"]
-native-tls-vendored = ["kagi/native-tls-vendored"]
 
 [dependencies]
 humantime-serde.workspace = true

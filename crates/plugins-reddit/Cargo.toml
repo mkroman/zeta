@@ -10,8 +10,6 @@ repository.workspace = true
 [features]
 default = []
 rustls = ["reddit/rustls"]
-native-tls = ["reddit/native-tls"]
-native-tls-vendored = ["reddit/native-tls-vendored"]
 
 [dependencies]
 plugins-shared = { workspace = true, features = ["mirror"] }

@@ -14,8 +14,6 @@ default = []
 database = ["dep:sqlx", "dep:tokio"]
 # The shared HTTP client on the context (and the HTTP configuration it is built from).
 http = ["dep:reqwest", "dep:zeta-http"]
-native-tls = ["sqlx?/tls-native-tls", "zeta-http?/native-tls"]
-native-tls-vendored = ["sqlx?/tls-native-tls", "zeta-http?/native-tls-vendored"]
 rustls = ["sqlx?/tls-rustls-aws-lc-rs", "zeta-http?/rustls"]
 
 [dependencies]

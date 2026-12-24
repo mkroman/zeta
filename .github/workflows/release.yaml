@@ -94,9 +94,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, platform: linux, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64 }
-          - { runner: macos-latest, platform: darwin, arch: aarch64 }
+          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-gnu }
+          # Both musl binaries are cross-compiled on the x86_64 runner: musl.cc's
+          # aarch64 toolchain wrappers are i386 binaries, and btls-sys prefixes
+          # BoringSSL symbols with the host `objcopy`, which cannot rewrite
+          # aarch64 archives. The cross toolchain supplies target-aware `nm` and
+          # `objcopy` for both targets.
+          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl, musl: true, cross: x86_64-linux-musl-cross, cross_sha256: c5d410d9f82a4f24c549fe5d24f988f85b2679b452413a9f7e5f7b956f2fe7ea }
+          - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl, musl: true, cross: aarch64-linux-musl-cross, cross_sha256: c909817856d6ceda86aa510894fa3527eac7989f0ef6e87b5721c58737a06c38 }
+          - { runner: macos-latest, platform: darwin, arch: aarch64, target: aarch64-apple-darwin }
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -106,6 +113,7 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
       - name: Set up mise
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
@@ -115,13 +123,61 @@ jobs:
           cache: false
         env:
           MISE_ENV: docker
+      - name: Install musl cross toolchain
+        if: matrix.musl
+        env:
+          CROSS: ${{ matrix.cross }}
+          CROSS_SHA256: ${{ matrix.cross_sha256 }}
+          TARGET: ${{ matrix.target }}
+        run: |-
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev
+          curl -fsSL "https://musl.cc/${CROSS}.tgz" -o "${RUNNER_TEMP}/${CROSS}.tgz"
+          echo "${CROSS_SHA256}  ${RUNNER_TEMP}/${CROSS}.tgz" | sha256sum --check
+          tar -xzf "${RUNNER_TEMP}/${CROSS}.tgz" -C "${RUNNER_TEMP}"
+          root="${RUNNER_TEMP}/${CROSS}"
+          triple="${CROSS%-cross}"
+          mkdir -p "${RUNNER_TEMP}/cross-bin"
+          ln -s "${root}/bin/${triple}-nm" "${RUNNER_TEMP}/cross-bin/nm"
+          ln -s "${root}/bin/${triple}-objcopy" "${RUNNER_TEMP}/cross-bin/objcopy"
+          target_env="$(echo "${TARGET}" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
+          {
+            echo "PATH=${RUNNER_TEMP}/cross-bin:${PATH}"
+            echo "TARGET_CC=${root}/bin/${triple}-gcc"
+            echo "TARGET_CXX=${root}/bin/${triple}-g++"
+            echo "CARGO_TARGET_${target_env}_LINKER=${root}/bin/${triple}-gcc"
+            # wreq's BoringSSL stack links `libstdc++` by default; statically link
+            # the musl toolchain's `libstdc++.a` so the binary has no shared deps.
+            echo "BORING_BSSL_RUST_CPPLIB=static=stdc++"
+            echo "RUSTFLAGS=-L native=${root}/${triple}/lib"
+          } >> "${GITHUB_ENV}"
       - name: Build
-        run: cargo auditable build --release
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo auditable build --release --locked --target "${TARGET}"
+      - name: Verify static musl binary
+        if: matrix.musl
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |-
+          set -euo pipefail
+          binary="target/${TARGET}/release/zeta"
+          headers="$(readelf -l "${binary}")"
+          if [[ "${headers}" == *INTERP* ]]; then
+            echo "::error::${binary} has a dynamic interpreter"
+            exit 1
+          fi
+          dynamic="$(readelf -d "${binary}")"
+          if [[ "${dynamic}" == *NEEDED* ]]; then
+            echo "::error::${binary} has dynamic library dependencies"
+            exit 1
+          fi
       - name: Upload executable
         uses: actions/upload-artifact@v7
         with:
-          name: zeta-${{ matrix.platform }}-${{ matrix.arch }}
-          path: target/release/zeta
+          name: zeta-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.musl && '-musl' || '' }}
+          path: target/${{ matrix.target }}/release/zeta
 
   draft-release:
     name: Create Draft Release

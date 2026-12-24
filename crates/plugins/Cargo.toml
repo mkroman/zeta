@@ -20,22 +20,6 @@ default = ["all"]
 # so only selections that list plugins individually are affected.
 database = ["dep:sqlx", "zeta-plugin/database"]
 http = ["zeta-plugin/http"]
-native-tls = [
-    "zeta-plugin/native-tls",
-    "plugins-coinmarketcap?/native-tls",
-    "plugins-dendanskeordbog?/native-tls",
-    "plugins-kagi?/native-tls",
-    "plugins-reddit?/native-tls",
-    "plugins-rink?/native-tls",
-]
-native-tls-vendored = [
-    "zeta-plugin/native-tls-vendored",
-    "plugins-coinmarketcap?/native-tls-vendored",
-    "plugins-dendanskeordbog?/native-tls-vendored",
-    "plugins-kagi?/native-tls-vendored",
-    "plugins-reddit?/native-tls-vendored",
-    "plugins-rink?/native-tls-vendored",
-]
 rustls = [
     "zeta-plugin/rustls",
     "plugins-coinmarketcap?/rustls",

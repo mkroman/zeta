@@ -87,10 +87,12 @@ rand_mt = "6"
 reddit = { path = "crates/reddit" }
 reqwest = { version = "0.13.1", default-features = false, features = ["charset", "http2", "system-proxy", "json", "query"] }
 rink-core = { git = "https://codeberg.org/tiffany/rink", rev = "1837944d3361420de27acd3035adba07c3bd375d" }
-# `aws-lc-rs` is the only built-in provider with post-quantum key exchange; rustls
-# always prefers `X25519MLKEM768` with it. The `ring` provider is deprecated for
-# lacking post-quantum support.
-rustls = "0.23.49"
+# `aws-lc-rs` is the only built-in rustls provider with post-quantum key exchange
+# (`X25519MLKEM768`); `ring` is deprecated for lacking post-quantum support. Every
+# TLS consumer in the workspace selects this provider: `irc/tls-rust` (tokio-rustls),
+# `hickory-resolver/tls-aws-lc-rs`, `sqlx/tls-rustls-aws-lc-rs`, and `reqwest/rustls`.
+# `wreq` uses BoringSSL with btls-sys' post-quantum patch instead.
+rustls = { version = "0.23.49", features = ["prefer-post-quantum"] }
 scraper = "0.29.0"
 secrecy = { version = "0.10.3", features = ["serde"] }
 serde = { version = "1.0.215", features = ["derive"] }
