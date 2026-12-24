@@ -27,7 +27,7 @@ figment = { version = "0.10.19", features = ["toml", "env"] }
 foldhash = "0.2"
 futures = "0.3.31"
 gungraun = "0.20.0"
-hickory-resolver = { version = "0.26.2", features = ["tls-aws-lc-rs"] }
+hickory-resolver = { version = "0.26.2", features = ["tls-aws-lc-rs", "rustls-platform-verifier"] }
 html5ever = "0.40.0"
 htmlize = "1.1.0"
 http = "1"
