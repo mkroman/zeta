@@ -3994,7 +3994,6 @@ dependencies = [
 [[package]]
 name = "rink-core"
 version = "0.9.0"
-source = "git+https://codeberg.org/tiffany/rink?rev=1837944d3361420de27acd3035adba07c3bd375d#1837944d3361420de27acd3035adba07c3bd375d"
 dependencies = [
  "jiff",
  "num-bigint",

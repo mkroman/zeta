@@ -1,6 +1,8 @@
 [workspace]
 resolver = "3"
 members = ["benchmarks", "crates/*", "xtask"]
+# rink-core is vendored (see vendor/README.md); keep its upstream lints/tests out of the workspace.
+exclude = ["vendor/rink-core"]
 # `cargo run`, `build`, `test` and `check` without a selection flag operate on the bot.
 default-members = ["crates/zeta"]
 
@@ -86,7 +88,9 @@ rand = "0.10.1"
 rand_mt = "6"
 reddit = { path = "crates/reddit" }
 reqwest = { version = "0.13.1", default-features = false, features = ["charset", "http2", "system-proxy", "json", "query"] }
-rink-core = { git = "https://codeberg.org/tiffany/rink", rev = "1837944d3361420de27acd3035adba07c3bd375d" }
+# rink-core is vendored from https://codeberg.org/tiffany/rink (see vendor/README.md);
+# update with `hack/vendor-rink.sh <revision>`.
+rink-core = { path = "vendor/rink-core" }
 # `aws-lc-rs` is the only built-in rustls provider with post-quantum key exchange
 # (`X25519MLKEM768`); `ring` is deprecated for lacking post-quantum support. Every
 # TLS consumer in the workspace selects this provider: `irc/tls-rust` (tokio-rustls),

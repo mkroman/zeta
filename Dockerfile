@@ -42,7 +42,7 @@ FROM chef AS planner
 # packages. The globs keep new crates and benchmarks from having to be listed by hand.
 # `cargo chef prepare` only reads manifests, so the stub `lib.rs` files and the declared
 # benchmark sources are enough; `zeta-unicode`'s build script is the one non-manifest input
-# the recipe needs.
+# the recipe needs, and `vendor/rink-core` supplies the vendored dependency.
 COPY --parents \
     Cargo.toml \
     Cargo.lock \
@@ -53,6 +53,7 @@ COPY --parents \
     benchmarks/benches/*.rs \
     xtask/Cargo.toml \
     xtask/src/lib.rs \
+    vendor/rink-core \
     ./
 
 RUN cargo chef prepare --recipe-path recipe.json
@@ -60,8 +61,10 @@ RUN cargo chef prepare --recipe-path recipe.json
 # Build application binary
 FROM chef AS builder
 COPY --from=planner /usr/src/app/recipe.json recipe.json
+# The recipe only includes workspace manifests; the excluded path dependency must exist for cook.
+COPY --parents vendor/rink-core ./
 
-# Cook dependencies — cached as long as recipe.json is unchanged.
+# Cook dependencies — cached as long as recipe.json and vendor/rink-core are unchanged.
 # Cache mounts speed up cold builds and partial cache hits.
 #
 # cargo-chef 0.1.78 reconstructs the recipe's manifests with per-target `edition` keys and empty
@@ -90,6 +93,7 @@ COPY --parents \
     benchmarks/benches \
     xtask/Cargo.toml \
     xtask/src \
+    vendor/rink-core \
     ./
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \

@@ -83,6 +83,13 @@ Tag releases publish `gnu` and static `musl` binaries for `x86_64` and `aarch64`
 Linux, plus `aarch64` macOS. The musl builds are verified to have no dynamic
 interpreter or shared-library dependencies.
 
+### Vendored dependencies
+
+`rink-core` is vendored under `vendor/rink-core/` (see `vendor/README.md`) so builds
+do not depend on Codeberg being reachable. Update it with
+`hack/vendor-rink.sh <revision>`; the current upstream revision is recorded in
+`vendor/rink-core/REVISION`.
+
 ## License
 
 Licensed under either of
