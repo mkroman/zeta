@@ -85,9 +85,9 @@ interpreter or shared-library dependencies.
 
 ### Vendored dependencies
 
-`rink-core` is vendored under `vendor/rink-core/` (see `vendor/README.md`) so builds
-do not depend on Codeberg being reachable. Update it with
-`hack/vendor-rink.sh <revision>`; the current upstream revision is recorded in
+`rink-core` is vendored with `git subtree` under `vendor/rink-core/` (see
+`vendor/README.md`) so builds do not depend on Codeberg being reachable. Update it
+with `hack/vendor-rink.sh <revision>`; the current upstream revision is recorded in
 `vendor/rink-core/REVISION`.
 
 ## License
