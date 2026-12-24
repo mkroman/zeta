@@ -6,9 +6,9 @@
 //!
 //! ## Features
 //!
-//! - **`default-tls`** *(enabled by default)*: selects the default TLS backend (**`rustls`**).
-//!   Disable default features and choose a TLS backend explicitly with **`rustls`**,
-//!   **`native-tls`** or **`native-tls-vendored`**.
+//! - **`default-tls`** *(enabled by default)*: selects the default TLS backend (**`rustls`**
+//!   with the post-quantum `aws-lc-rs` provider). Disable default features and enable
+//!   **`rustls`** explicitly to choose the backend without compression.
 //! - **`gzip`**, **`brotli`**, **`deflate`**, **`zstd`** *(all enabled by default)*:
 //!   decompression of compressed responses.
 //!

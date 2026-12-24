@@ -36,18 +36,7 @@ http = ["zeta-http/http", "zeta-plugin/http"]
 emulated = ["zeta-http/emulated"]
 # Shared media mirroring (S3 upload + yt-dlp download manager); a default so deployments don't silently lose it.
 mirror = ["dep:zeta-mirror"]
-native-tls = [
-    "irc/tls-native",
-    "zeta-plugin/native-tls",
-    "zeta-http/native-tls",
-    "plugins/native-tls",
-]
-native-tls-vendored = [
-    "irc/tls-native",
-    "zeta-plugin/native-tls-vendored",
-    "zeta-http/native-tls-vendored",
-    "plugins/native-tls-vendored",
-]
+# Post-quantum TLS via rustls' `aws-lc-rs` provider across IRC, SQLx and HTTP.
 rustls = [
     "dep:rustls",
     "irc/tls-rust",

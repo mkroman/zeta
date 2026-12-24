@@ -14,8 +14,6 @@ ignored = ["humantime-serde"]
 [features]
 default = []
 rustls = ["coinmarketcap/rustls"]
-native-tls = ["coinmarketcap/native-tls"]
-native-tls-vendored = ["coinmarketcap/native-tls-vendored"]
 
 [dependencies]
 clap.workspace = true

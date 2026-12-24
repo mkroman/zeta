@@ -28,8 +28,6 @@ uri = ["dep:http"]
 emulated = ["dep:thiserror", "dep:wreq", "dep:wreq-util", "uri"]
 # OAuth2 client-credentials token caching.
 oauth = ["http", "dep:zeta-cache"]
-native-tls = ["reqwest?/native-tls"]
-native-tls-vendored = ["reqwest?/native-tls-vendored"]
 rustls = ["reqwest?/rustls"]
 
 # The `prefix-symbols` feature is only supported on non-Apple targets: btls-sys

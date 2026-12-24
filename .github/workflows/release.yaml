@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 0.*
+  # Lets maintainers exercise the full build matrix without creating a release.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -41,6 +43,7 @@ jobs:
           VERSION="$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "zeta") | .version')"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
       - name: Verify crate version matches git tag
+        if: github.event_name == 'push'
         env:
           ZETA_VERSION: "${{ steps.artifact.outputs.version }}"
         run: |-
@@ -70,14 +73,16 @@ jobs:
     name: Container Image
     needs:
       - test
+      - build
     uses: $/.github/workflows/container-image.yaml
     with:
       images: ghcr.io/${{ github.repository }}
-      push: true
+      # Never publish an image for a version whose release binaries did not build.
+      push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       tags: |
         type=ref,event=tag
       cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/buildcache
-      cache-to: type=registry,ref=ghcr.io/${{ github.repository }}/buildcache,mode=max
+      cache-to: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && format('type=registry,ref=ghcr.io/{0}/buildcache,mode=max', github.repository) || '' }}
     # Job-level permissions replace the workflow-level ones entirely.
     permissions:
       contents: read
@@ -86,17 +91,21 @@ jobs:
       password: ${{ secrets.GITHUB_TOKEN }}
 
   build:
-    name: Build
+    name: Build (${{ matrix.artifact }})
     needs:
       - test
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-latest, platform: linux, arch: amd64 }
-          - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64 }
-          - { runner: macos-latest, platform: darwin, arch: aarch64 }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, artifact: zeta-linux-amd64 }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, artifact: zeta-linux-amd64-musl, musl: true, cross: x86_64-linux-musl-cross, cross_sha256: c5d410d9f82a4f24c549fe5d24f988f85b2679b452413a9f7e5f7b956f2fe7ea }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, artifact: zeta-linux-arm64 }
+          # musl.cc cross toolchains are x86 host executables, including the aarch64 one.
+          - { runner: ubuntu-24.04, target: aarch64-unknown-linux-musl, artifact: zeta-linux-arm64-musl, musl: true, cross: aarch64-linux-musl-cross, cross_sha256: c909817856d6ceda86aa510894fa3527eac7989f0ef6e87b5721c58737a06c38 }
+          - { runner: macos-latest, target: aarch64-apple-darwin, artifact: zeta-darwin-aarch64 }
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -106,6 +115,7 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
+          targets: ${{ matrix.target }}
       - name: Set up mise
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         with:
@@ -115,16 +125,86 @@ jobs:
           cache: false
         env:
           MISE_ENV: docker
+      - name: Set up musl cross-compilation
+        if: matrix.musl
+        env:
+          TARGET: ${{ matrix.target }}
+          CROSS: ${{ matrix.cross }}
+          CROSS_SHA256: ${{ matrix.cross_sha256 }}
+        run: |-
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev
+
+          tgz="${RUNNER_TEMP}/${CROSS}.tgz"
+          curl -fsSL --retry 5 -o "${tgz}" "https://musl.cc/${CROSS}.tgz"
+          echo "${CROSS_SHA256}  ${tgz}" | sha256sum --check
+          tar -xzf "${tgz}" -C "${RUNNER_TEMP}"
+
+          root="${RUNNER_TEMP}/${CROSS}"
+          triple="${CROSS%-cross}"
+          shim="${RUNNER_TEMP}/musl-bin"
+          mkdir -p "${shim}"
+          # btls-sys' `prefix-symbols` runs `nm`/`objcopy` from PATH; the cross
+          # toolchain's binutils target the musl triple.
+          ln -sf "${root}/bin/${triple}-nm" "${shim}/nm"
+          ln -sf "${root}/bin/${triple}-objcopy" "${shim}/objcopy"
+
+          target_env="$(echo "${TARGET}" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
+          cc_env="${TARGET//-/_}"
+          {
+            echo "PATH=${shim}:${PATH}"
+            # BoringSSL is C++; link its runtime statically for a dependency-free binary.
+            echo "BORING_BSSL_RUST_CPPLIB=static=stdc++"
+            echo "CARGO_TARGET_${target_env}_LINKER=${root}/bin/${triple}-gcc"
+            # Target-scoped so host build scripts and proc macros keep glibc paths.
+            echo "CARGO_TARGET_${target_env}_RUSTFLAGS=-L native=${root}/${triple}/lib"
+            printf 'CC_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-gcc"
+            printf 'CXX_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-g++"
+            printf 'AR_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-ar"
+            printf 'RANLIB_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-ranlib"
+          } >> "${GITHUB_ENV}"
       - name: Build
-        run: cargo auditable build --release
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo auditable build --release --locked --target "${TARGET}"
+      - name: Verify static musl binary
+        if: matrix.musl
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |-
+          set -euo pipefail
+          binary="target/${TARGET}/release/zeta"
+          headers="$(readelf -l "${binary}")"
+          if [[ "${headers}" == *INTERP* ]]; then
+            echo "::error::${binary} has a dynamic interpreter"
+            exit 1
+          fi
+          dynamic="$(readelf -d "${binary}")"
+          if [[ "${dynamic}" == *NEEDED* ]]; then
+            echo "::error::${binary} has dynamic library dependencies"
+            exit 1
+          fi
+          sections="$(readelf -S "${binary}")"
+          if [[ "${sections}" != *".dep-v0"* ]]; then
+            echo "::error::${binary} is missing cargo-auditable .dep-v0 section"
+            exit 1
+          fi
+          # A static musl binary needs no loader, so run it when host arch matches.
+          if [[ "$(uname -m)" == "${TARGET%%-*}" ]]; then
+            "${binary}" --help >/dev/null
+          fi
       - name: Upload executable
         uses: actions/upload-artifact@v7
         with:
-          name: zeta-${{ matrix.platform }}-${{ matrix.arch }}
-          path: target/release/zeta
+          name: ${{ matrix.artifact }}
+          path: target/${{ matrix.target }}/release/zeta
+          if-no-files-found: error
+          compression-level: 0
 
   draft-release:
     name: Create Draft Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     # Produces a draft release for the maintainer to review and publish.
     needs:

@@ -11,8 +11,7 @@ authenticated browser session.
 ## Features
 
 * Web search via [`Client::search`] and image search via [`Client::images`]
-* Selectable TLS backend: `rustls` (default), `native-tls` or
-  `native-tls-vendored`
+* Post-quantum TLS via `rustls` with the `aws-lc-rs` provider (default)
 * Opt-out decompression of compressed responses (`gzip`, `brotli`, `deflate`,
   `zstd`)
 * The session token is kept in memory as a `SecretString`

@@ -10,8 +10,6 @@ repository.workspace = true
 [features]
 default = []
 rustls = ["dendanskeordbog/rustls"]
-native-tls = ["dendanskeordbog/native-tls"]
-native-tls-vendored = ["dendanskeordbog/native-tls-vendored"]
 
 [dependencies]
 dendanskeordbog = { workspace = true, features = ["client", "log"] }

@@ -22,6 +22,8 @@ pub use zeta::Zeta;
 mod tls_tests {
     use rustls::NamedGroup;
 
+    /// Guards the post-quantum TLS requirement: `aws-lc-rs` is the only built-in rustls provider
+    /// that offers hybrid ML-KEM key exchange, and it must remain the preferred group.
     #[test]
     fn aws_lc_provider_prefers_post_quantum() {
         assert_eq!(

@@ -14,10 +14,6 @@ default = ["default-tls"]
 default-tls = ["rustls"]
 # TLS backend using rustls with the bundled aws-lc-rs provider and platform verifier roots.
 rustls = ["reqwest/rustls"]
-# TLS backend provided by the operating system through native-tls.
-native-tls = ["reqwest/native-tls"]
-# Same as `native-tls`, but with a statically vendored OpenSSL.
-native-tls-vendored = ["reqwest/native-tls-vendored"]
 
 [dependencies]
 htmlize = { workspace = true, features = ["unescape"] }
