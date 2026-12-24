@@ -3,9 +3,9 @@
 //! [`Config`] is the host's complete configuration: the database, tracing, IRC, HTTP and mirror
 //! sections, plus the per-plugin sections that the host hands to the plugins at startup. The
 //! module is split by section: `database` holds the connection pool settings behind
-//! [`DbConfig`](crate::config::DbConfig), `tracing` the telemetry toggle behind
-//! [`TracingConfig`](crate::config::TracingConfig), and `irc` the client settings behind
-//! [`IrcConfig`](crate::config::IrcConfig) and their conversion to the `irc` crate's
+//! [`DbConfig`], `tracing` the telemetry toggle behind
+//! [`TracingConfig`], and `irc` the client settings behind
+//! [`IrcConfig`] and their conversion to the `irc` crate's
 //! configuration. The HTTP and mirror sections are owned by the `zeta-http` and `zeta-mirror`
 //! crates and re-exported here.
 //!
