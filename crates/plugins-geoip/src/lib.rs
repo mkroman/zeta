@@ -9,7 +9,7 @@
 //! variable; a missing key fails plugin initialization and the plugin is skipped at startup.
 
 use std::fmt::{self, Display};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use clap::Parser;
 use hickory_resolver::{
@@ -230,16 +230,17 @@ enum LookupInput {
 
 /// Parses input as an IP address literal or a domain.
 ///
-/// Unlike `url::Host::parse`, which only accepts IPv6 literals wrapped in brackets, bare IPv6
-/// addresses are accepted as well.
+/// `url::Host::parse` handles domains, IPv4 (including abbreviated forms such as `1.1`), and
+/// bracketed IPv6 literals. Bare IPv6 literals are parsed separately because `url::Host` only
+/// accepts IPv6 addresses wrapped in brackets.
 fn parse_input(input: &str) -> Result<LookupInput, Error> {
     match Host::parse(input) {
         Ok(Host::Ipv4(address)) => Ok(LookupInput::Address(address.into())),
         Ok(Host::Ipv6(address)) => Ok(LookupInput::Address(address.into())),
         Ok(Host::Domain(domain)) => Ok(LookupInput::Domain(domain)),
         Err(_) => input
-            .parse::<IpAddr>()
-            .map(LookupInput::Address)
+            .parse::<Ipv6Addr>()
+            .map(|address| LookupInput::Address(address.into()))
             .map_err(|_| Error::InvalidInput),
     }
 }
@@ -462,6 +463,8 @@ mod tests {
                 "2a09:5e41:823:470::",
             ),
             ("203.0.113.1", "203.0.113.1"),
+            // `url::Host` accepts abbreviated IPv4 addresses.
+            ("1.1", "1.0.0.1"),
         ];
 
         for (input, expected) in cases {

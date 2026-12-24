@@ -1530,6 +1530,7 @@ dependencies = [
  "jni",
  "rand 0.10.5",
  "rustls",
+ "rustls-platform-verifier",
  "thiserror 2.0.24",
  "tinyvec",
  "tokio",
