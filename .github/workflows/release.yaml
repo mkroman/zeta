@@ -95,14 +95,9 @@ jobs:
       matrix:
         include:
           - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-gnu }
-          # Both musl binaries are cross-compiled on the x86_64 runner: musl.cc's
-          # aarch64 toolchain wrappers are i386 binaries, and btls-sys prefixes
-          # BoringSSL symbols with the host `objcopy`, which cannot rewrite
-          # aarch64 archives. The cross toolchain supplies target-aware `nm` and
-          # `objcopy` for both targets.
-          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl, musl: true, cross: x86_64-linux-musl-cross, cross_sha256: c5d410d9f82a4f24c549fe5d24f988f85b2679b452413a9f7e5f7b956f2fe7ea }
+          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl, musl: true }
           - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
-          - { runner: ubuntu-24.04, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl, musl: true, cross: aarch64-linux-musl-cross, cross_sha256: c909817856d6ceda86aa510894fa3527eac7989f0ef6e87b5721c58737a06c38 }
+          - { runner: ubuntu-24.04, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl, musl: true }
           - { runner: macos-latest, platform: darwin, arch: aarch64, target: aarch64-apple-darwin }
     steps:
       - name: Checkout source
@@ -123,39 +118,69 @@ jobs:
           cache: false
         env:
           MISE_ENV: docker
-      - name: Install musl cross toolchain
+      - name: Set up musl cross-compilation
         if: matrix.musl
         env:
-          CROSS: ${{ matrix.cross }}
-          CROSS_SHA256: ${{ matrix.cross_sha256 }}
           TARGET: ${{ matrix.target }}
         run: |-
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libclang-dev
-          curl -fsSL "https://musl.cc/${CROSS}.tgz" -o "${RUNNER_TEMP}/${CROSS}.tgz"
-          echo "${CROSS_SHA256}  ${RUNNER_TEMP}/${CROSS}.tgz" | sha256sum --check
-          tar -xzf "${RUNNER_TEMP}/${CROSS}.tgz" -C "${RUNNER_TEMP}"
-          root="${RUNNER_TEMP}/${CROSS}"
-          triple="${CROSS%-cross}"
-          mkdir -p "${RUNNER_TEMP}/cross-bin"
-          ln -s "${root}/bin/${triple}-nm" "${RUNNER_TEMP}/cross-bin/nm"
-          ln -s "${root}/bin/${triple}-objcopy" "${RUNNER_TEMP}/cross-bin/objcopy"
-          target_env="$(echo "${TARGET}" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
-          {
-            echo "PATH=${RUNNER_TEMP}/cross-bin:${PATH}"
-            echo "TARGET_CC=${root}/bin/${triple}-gcc"
-            echo "TARGET_CXX=${root}/bin/${triple}-g++"
-            echo "CARGO_TARGET_${target_env}_LINKER=${root}/bin/${triple}-gcc"
-            # wreq's BoringSSL stack links `libstdc++` by default; statically link
-            # the musl toolchain's `libstdc++.a` so the binary has no shared deps.
-            echo "BORING_BSSL_RUST_CPPLIB=static=stdc++"
-            echo "RUSTFLAGS=-L native=${root}/${triple}/lib"
-          } >> "${GITHUB_ENV}"
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev llvm python3-pip
+          # Pinned PyPI wheels are immutable, unlike rolling tarball URLs.
+          python3 -m pip install --user --break-system-packages --no-cache-dir \
+            'cargo-zigbuild==0.20.1' 'ziglang==0.14.1'
+          zig="$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')"
+          bin="${RUNNER_TEMP}/musl-bin"
+          mkdir -p "${bin}"
+          arch="${TARGET%%-*}"
+          zig_target="${arch}-linux-musl"
+          # cmake-rs passes `-DCMAKE_{C,CXX}_COMPILER=<triple>-gcc/g++` for
+          # btls-sys (wreq's BoringSSL) even when cargo-zigbuild supplies a
+          # toolchain file. Forward those to zig, dropping the Rust triple
+          # `--target=` flag that zig's `-target` syntax rejects.
+          for lang in cc c++; do
+            suffix=gcc; [[ "${lang}" == c++ ]] && suffix=g++
+            cat > "${bin}/${arch}-linux-musl-${suffix}" <<EOF
+          #!/bin/bash
+          filtered=()
+          for a in "\$@"; do
+            [[ "\$a" == --target=* ]] || filtered+=("\$a")
+          done
+          exec "${zig}" ${lang} -target ${zig_target} "\${filtered[@]}"
+          EOF
+            chmod +x "${bin}/${arch}-linux-musl-${suffix}"
+          done
+          # btls-sys' `prefix-symbols` uses host `nm`/`objcopy`; GNU objcopy on
+          # x86_64 cannot rewrite aarch64 archives, so use LLVM's multi-arch tools.
+          llvm_nm="$(command -v llvm-nm || find /usr/bin -maxdepth 1 -name 'llvm-nm-*' | sort -V | tail -1)"
+          llvm_objcopy="$(command -v llvm-objcopy || find /usr/bin -maxdepth 1 -name 'llvm-objcopy-*' | sort -V | tail -1)"
+          ln -s "${llvm_nm}" "${bin}/nm"
+          ln -s "${llvm_objcopy}" "${bin}/objcopy"
+          if [[ "${TARGET}" == aarch64-* ]]; then
+            # rustc passes --fix-cortex-a53-843419 for aarch64; zig's lld rejects it.
+            zigcc="$(find "${HOME}/.cache/cargo-zigbuild/0.20.1" -maxdepth 1 -name 'zigcc-aarch64-unknown-linux-musl-*.sh' | head -1)"
+            cat > "${bin}/zig-aarch64-cc" <<EOF
+          #!/bin/bash
+          filtered=()
+          for a in "\$@"; do
+            [[ "\$a" == "-Wl,--fix-cortex-a53-843419" ]] || filtered+=("\$a")
+          done
+          exec "${zigcc}" "\${filtered[@]}"
+          EOF
+            chmod +x "${bin}/zig-aarch64-cc"
+            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=${bin}/zig-aarch64-cc" >> "${GITHUB_ENV}"
+          fi
+          echo "PATH=${HOME}/.local/bin:$(dirname "${zig}"):${bin}:${PATH}" >> "${GITHUB_ENV}"
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
-        run: cargo auditable build --release --locked --target "${TARGET}"
+        run: |-
+          set -euo pipefail
+          if [[ "${TARGET}" == *-musl ]]; then
+            cargo auditable zigbuild --release --locked --target "${TARGET}"
+          else
+            cargo auditable build --release --locked --target "${TARGET}"
+          fi
       - name: Verify static musl binary
         if: matrix.musl
         env:
