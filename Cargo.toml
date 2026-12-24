@@ -88,8 +88,8 @@ rand = "0.10.1"
 rand_mt = "6"
 reddit = { path = "crates/reddit" }
 reqwest = { version = "0.13.1", default-features = false, features = ["charset", "http2", "system-proxy", "json", "query"] }
-# rink-core is vendored from https://codeberg.org/tiffany/rink (see vendor/README.md);
-# update with `hack/vendor-rink.sh <revision>`.
+# rink-core is vendored with git subtree from https://codeberg.org/tiffany/rink
+# (see vendor/README.md); update with `hack/vendor-rink.sh <revision>`.
 rink-core = { path = "vendor/rink-core" }
 # `aws-lc-rs` is the only built-in rustls provider with post-quantum key exchange
 # (`X25519MLKEM768`); `ring` is deprecated for lacking post-quantum support. Every
