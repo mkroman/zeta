@@ -24,6 +24,9 @@ if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
   echo "error: revision must be a full 40-character commit SHA: ${revision}" >&2
   exit 1
 fi
+if [[ -e $repository ]]; then
+  repository="$(cd -- "$(dirname -- "${repository}")" && pwd)/$(basename -- "${repository}")"
+fi
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 prefix="vendor/rink-core"
@@ -54,7 +57,7 @@ if [[ ! -f "${tmp}/upstream/LICENSE-MPL" ]]; then
   exit 1
 fi
 
-git -C "${tmp}/upstream" subtree split --quiet --prefix=core -b rink-core "${revision}"
+git -C "${tmp}/upstream" subtree split --quiet --prefix=core -b rink-core "${revision}" >/dev/null
 
 cd -- "${repo_root}" || exit 1
 before="$(git rev-parse HEAD)"
