@@ -16,7 +16,7 @@ use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_http::reqwest::Url;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, send_lookup_reply};
+use zeta_plugin::irc::{labeled_reply, labeled_reply_with_subject, send_lookup_reply};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
 use zeta_url::RedactedUrl;
 use zeta_utils::duration::DistanceInWordsExt;
@@ -248,11 +248,11 @@ impl Tvmaze {
         url
     }
 
-    /// Formats a message for display in IRC with an optional bold subject name.
-    fn build_formatted_message(prefix: Option<&str>, message: &str) -> String {
-        prefix.map_or_else(
+    /// Formats a message for display in IRC with an optional subject name.
+    fn build_formatted_message(subject: Option<&str>, message: &str) -> String {
+        subject.map_or_else(
             || labeled_reply("TVmaze", message),
-            |name| labeled_reply("TVmaze", format_args!("(\x0f{name}\x0310): {message}")),
+            |subject| labeled_reply_with_subject("TVmaze", subject, message),
         )
     }
 }
@@ -368,8 +368,8 @@ mod tests {
             message.contains("Next episode “The Next One” (2x07) airs in 0 minutes"),
             "{message}"
         );
-        // The show name prefixes the message.
-        assert!(message.contains("(A Show): "), "{message}");
+        // The show name prefixes the message as the reply subject.
+        assert!(message.starts_with("> TVmaze (A Show): "), "{message}");
     }
 
     #[test]

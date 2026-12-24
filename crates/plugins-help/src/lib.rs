@@ -12,10 +12,10 @@
 
 mod format;
 
-use zeta_plugin::irc::send_reply;
+use zeta_plugin::irc::{labeled_reply, send_reply};
 use zeta_plugin::{Client, CommandEvent, Context, PluginCatalog, ZetaError, plugin};
 
-use format::{gray, heading, messages};
+use format::messages;
 
 /// Help plugin.
 ///
@@ -42,11 +42,7 @@ impl Help {
             send_reply(
                 client,
                 channel,
-                format!(
-                    "{}{}",
-                    heading(""),
-                    gray(" the plugin catalog is unavailable")
-                ),
+                labeled_reply("Help", "the plugin catalog is unavailable"),
             )?;
 
             return Ok(());

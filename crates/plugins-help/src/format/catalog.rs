@@ -1,19 +1,17 @@
 //! Matching help queries against the plugin catalog and rendering their replies.
 
+use zeta_plugin::irc::{COLOR, RESET, labeled_reply, labeled_reply_with_subject};
 use zeta_plugin::{CatalogEntry, CommandSpec, PluginCatalog};
 
 use super::details::command_details;
 use super::layout::with_list;
 use super::usage::usage;
-use super::{gray, heading};
 
 /// Returns the messages showing a usage hint and indexing the catalog's plugins.
 pub(super) fn index_messages(catalog: &PluginCatalog) -> Vec<String> {
-    let header = format!(
-        "{}{} <plugin|command>{}",
-        heading(""),
-        gray(": Usage: .help"),
-        gray(" Plugins:"),
+    let header = labeled_reply(
+        "Help",
+        format_args!("Usage: .help{RESET} <plugin|command>{COLOR} Plugins:{RESET}"),
     );
 
     let entries: Vec<&str> = catalog
@@ -28,11 +26,7 @@ pub(super) fn index_messages(catalog: &PluginCatalog) -> Vec<String> {
 
 /// Returns the messages listing the commands handled by `plugin`.
 pub(super) fn plugin_messages(plugin: &CatalogEntry) -> Vec<String> {
-    let header = format!(
-        "{}{}",
-        heading(&format!(" ({})", plugin.name)),
-        gray(": Commands:"),
-    );
+    let header = labeled_reply_with_subject("Help", &plugin.name, format_args!("Commands:{RESET}"));
 
     let entries: Vec<&str> = plugin.commands.iter().map(CommandSpec::trigger).collect();
 
@@ -45,31 +39,37 @@ pub(super) fn plugin_messages(plugin: &CatalogEntry) -> Vec<String> {
 /// arguments or subcommands, their descriptions in a parenthesized list.
 pub(super) fn command_messages(command: &CommandSpec) -> Vec<String> {
     let prefix = command.trigger();
-    let mut message = heading(&format!(" ({prefix})"));
-
+    let mut body = String::new();
     let description = command.description();
 
     if !description.is_empty() {
-        message.push_str(&gray(&format!(": {description}")));
+        body.push_str(description);
     }
 
     let Some(info) = command.args_info() else {
-        return vec![message];
+        return vec![labeled_reply_with_subject("Help", prefix, &body)];
     };
 
-    message.push_str(&gray(" Usage:"));
-    message.push(' ');
-    message.push_str(&usage(prefix, &info));
+    if !description.is_empty() {
+        body.push(' ');
+    }
+
+    body.push_str("Usage:");
+    body.push_str(RESET);
+    body.push(' ');
+    body.push_str(&usage(prefix, &info));
 
     let details = command_details(&info);
 
     if !details.is_empty() {
-        message.push_str(&gray(" ("));
-        message.push_str(&details);
-        message.push(')');
+        body.push_str(COLOR);
+        body.push_str(" (");
+        body.push_str(RESET);
+        body.push_str(&details);
+        body.push(')');
     }
 
-    vec![message]
+    vec![labeled_reply_with_subject("Help", prefix, &body)]
 }
 
 /// Strips the leading command sigil (`.` or `!`) from `name`.
