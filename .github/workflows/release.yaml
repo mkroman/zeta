@@ -4,6 +4,8 @@ on:
   push:
     tags:
       - 0.*
+  # Lets maintainers exercise the full build matrix without creating a release.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -41,6 +43,7 @@ jobs:
           VERSION="$(cargo metadata --format-version 1 --no-deps | jq -r '.packages[] | select(.name == "zeta") | .version')"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
       - name: Verify crate version matches git tag
+        if: github.event_name == 'push'
         env:
           ZETA_VERSION: "${{ steps.artifact.outputs.version }}"
         run: |-
@@ -70,14 +73,16 @@ jobs:
     name: Container Image
     needs:
       - test
+      - build
     uses: $/.github/workflows/container-image.yaml
     with:
       images: ghcr.io/${{ github.repository }}
-      push: true
+      # Never publish an image for a version whose release binaries did not build.
+      push: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       tags: |
         type=ref,event=tag
       cache-from: type=registry,ref=ghcr.io/${{ github.repository }}/buildcache
-      cache-to: type=registry,ref=ghcr.io/${{ github.repository }}/buildcache,mode=max
+      cache-to: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && format('type=registry,ref=ghcr.io/{0}/buildcache,mode=max', github.repository) || '' }}
     # Job-level permissions replace the workflow-level ones entirely.
     permissions:
       contents: read
@@ -86,19 +91,21 @@ jobs:
       password: ${{ secrets.GITHUB_TOKEN }}
 
   build:
-    name: Build
+    name: Build (${{ matrix.artifact }})
     needs:
       - test
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-gnu }
-          - { runner: ubuntu-24.04, platform: linux, arch: amd64, target: x86_64-unknown-linux-musl, musl: true }
-          - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64, target: aarch64-unknown-linux-gnu }
-          - { runner: ubuntu-24.04, platform: linux, arch: arm64, target: aarch64-unknown-linux-musl, musl: true }
-          - { runner: macos-latest, platform: darwin, arch: aarch64, target: aarch64-apple-darwin }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-gnu, artifact: zeta-linux-amd64 }
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, artifact: zeta-linux-amd64-musl, musl: true, cross: x86_64-linux-musl-cross, cross_sha256: c5d410d9f82a4f24c549fe5d24f988f85b2679b452413a9f7e5f7b956f2fe7ea }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, artifact: zeta-linux-arm64 }
+          # musl.cc cross toolchains are x86 host executables, including the aarch64 one.
+          - { runner: ubuntu-24.04, target: aarch64-unknown-linux-musl, artifact: zeta-linux-arm64-musl, musl: true, cross: aarch64-linux-musl-cross, cross_sha256: c909817856d6ceda86aa510894fa3527eac7989f0ef6e87b5721c58737a06c38 }
+          - { runner: macos-latest, target: aarch64-apple-darwin, artifact: zeta-darwin-aarch64 }
     steps:
       - name: Checkout source
         uses: actions/checkout@v7
@@ -122,65 +129,45 @@ jobs:
         if: matrix.musl
         env:
           TARGET: ${{ matrix.target }}
+          CROSS: ${{ matrix.cross }}
+          CROSS_SHA256: ${{ matrix.cross_sha256 }}
         run: |-
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends cmake libclang-dev llvm python3-pip
-          # Pinned PyPI wheels are immutable, unlike rolling tarball URLs.
-          python3 -m pip install --user --break-system-packages --no-cache-dir \
-            'cargo-zigbuild==0.20.1' 'ziglang==0.14.1'
-          zig="$(python3 -c 'import os, ziglang; print(os.path.join(os.path.dirname(ziglang.__file__), "zig"))')"
-          bin="${RUNNER_TEMP}/musl-bin"
-          mkdir -p "${bin}"
-          arch="${TARGET%%-*}"
-          zig_target="${arch}-linux-musl"
-          # cmake-rs passes `-DCMAKE_{C,CXX}_COMPILER=<triple>-gcc/g++` for
-          # btls-sys (wreq's BoringSSL) even when cargo-zigbuild supplies a
-          # toolchain file. Forward those to zig, dropping the Rust triple
-          # `--target=` flag that zig's `-target` syntax rejects.
-          for lang in cc c++; do
-            suffix=gcc; [[ "${lang}" == c++ ]] && suffix=g++
-            cat > "${bin}/${arch}-linux-musl-${suffix}" <<EOF
-          #!/bin/bash
-          filtered=()
-          for a in "\$@"; do
-            [[ "\$a" == --target=* ]] || filtered+=("\$a")
-          done
-          exec "${zig}" ${lang} -target ${zig_target} "\${filtered[@]}"
-          EOF
-            chmod +x "${bin}/${arch}-linux-musl-${suffix}"
-          done
-          # btls-sys' `prefix-symbols` uses host `nm`/`objcopy`; GNU objcopy on
-          # x86_64 cannot rewrite aarch64 archives, so use LLVM's multi-arch tools.
-          llvm_nm="$(command -v llvm-nm || find /usr/bin -maxdepth 1 -name 'llvm-nm-*' | sort -V | tail -1)"
-          llvm_objcopy="$(command -v llvm-objcopy || find /usr/bin -maxdepth 1 -name 'llvm-objcopy-*' | sort -V | tail -1)"
-          ln -s "${llvm_nm}" "${bin}/nm"
-          ln -s "${llvm_objcopy}" "${bin}/objcopy"
-          if [[ "${TARGET}" == aarch64-* ]]; then
-            # rustc passes --fix-cortex-a53-843419 for aarch64; zig's lld rejects it.
-            zigcc="$(find "${HOME}/.cache/cargo-zigbuild/0.20.1" -maxdepth 1 -name 'zigcc-aarch64-unknown-linux-musl-*.sh' | head -1)"
-            cat > "${bin}/zig-aarch64-cc" <<EOF
-          #!/bin/bash
-          filtered=()
-          for a in "\$@"; do
-            [[ "\$a" == "-Wl,--fix-cortex-a53-843419" ]] || filtered+=("\$a")
-          done
-          exec "${zigcc}" "\${filtered[@]}"
-          EOF
-            chmod +x "${bin}/zig-aarch64-cc"
-            echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=${bin}/zig-aarch64-cc" >> "${GITHUB_ENV}"
-          fi
-          echo "PATH=${HOME}/.local/bin:$(dirname "${zig}"):${bin}:${PATH}" >> "${GITHUB_ENV}"
+          sudo apt-get install -y --no-install-recommends cmake libclang-dev
+
+          tgz="${RUNNER_TEMP}/${CROSS}.tgz"
+          curl -fsSL --retry 5 -o "${tgz}" "https://musl.cc/${CROSS}.tgz"
+          echo "${CROSS_SHA256}  ${tgz}" | sha256sum --check
+          tar -xzf "${tgz}" -C "${RUNNER_TEMP}"
+
+          root="${RUNNER_TEMP}/${CROSS}"
+          triple="${CROSS%-cross}"
+          shim="${RUNNER_TEMP}/musl-bin"
+          mkdir -p "${shim}"
+          # btls-sys' `prefix-symbols` runs `nm`/`objcopy` from PATH; the cross
+          # toolchain's binutils target the musl triple.
+          ln -sf "${root}/bin/${triple}-nm" "${shim}/nm"
+          ln -sf "${root}/bin/${triple}-objcopy" "${shim}/objcopy"
+
+          target_env="$(echo "${TARGET}" | tr '[:lower:]' '[:upper:]' | tr '-' '_')"
+          cc_env="${TARGET//-/_}"
+          {
+            echo "PATH=${shim}:${PATH}"
+            # BoringSSL is C++; link its runtime statically for a dependency-free binary.
+            echo "BORING_BSSL_RUST_CPPLIB=static=stdc++"
+            echo "CARGO_TARGET_${target_env}_LINKER=${root}/bin/${triple}-gcc"
+            # Target-scoped so host build scripts and proc macros keep glibc paths.
+            echo "CARGO_TARGET_${target_env}_RUSTFLAGS=-L native=${root}/${triple}/lib"
+            printf 'CC_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-gcc"
+            printf 'CXX_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-g++"
+            printf 'AR_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-ar"
+            printf 'RANLIB_%s=%s\n' "${cc_env}" "${root}/bin/${triple}-ranlib"
+          } >> "${GITHUB_ENV}"
       - name: Build
         env:
           TARGET: ${{ matrix.target }}
-        run: |-
-          set -euo pipefail
-          if [[ "${TARGET}" == *-musl ]]; then
-            cargo auditable zigbuild --release --locked --target "${TARGET}"
-          else
-            cargo auditable build --release --locked --target "${TARGET}"
-          fi
+        run: cargo auditable build --release --locked --target "${TARGET}"
       - name: Verify static musl binary
         if: matrix.musl
         env:
@@ -198,14 +185,26 @@ jobs:
             echo "::error::${binary} has dynamic library dependencies"
             exit 1
           fi
+          sections="$(readelf -S "${binary}")"
+          if [[ "${sections}" != *".dep-v0"* ]]; then
+            echo "::error::${binary} is missing cargo-auditable .dep-v0 section"
+            exit 1
+          fi
+          # A static musl binary needs no loader, so run it when host arch matches.
+          if [[ "$(uname -m)" == "${TARGET%%-*}" ]]; then
+            "${binary}" --help >/dev/null
+          fi
       - name: Upload executable
         uses: actions/upload-artifact@v7
         with:
-          name: zeta-${{ matrix.platform }}-${{ matrix.arch }}${{ matrix.musl && '-musl' || '' }}
+          name: ${{ matrix.artifact }}
           path: target/${{ matrix.target }}/release/zeta
+          if-no-files-found: error
+          compression-level: 0
 
   draft-release:
     name: Create Draft Release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     # Produces a draft release for the maintainer to review and publish.
     needs:
