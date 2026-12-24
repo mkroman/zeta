@@ -144,9 +144,8 @@ fn describes_commands() {
     assert_eq!(
         command_messages(&DIG)[0],
         concat!(
-            "\x0310>\x0f\x02 Help (.dig)\x02",
-            "\x0310: Look up DNS records for a domain\x0f",
-            "\x0310 Usage:\x0f .dig [-s] <NAME>",
+            "\x0310>\x0f\x02 Help\x02\x0310 (\x0f.dig\x0310):",
+            " Look up DNS records for a domain Usage:\x0f .dig [-s] <NAME>",
             "\x0310 (\x0f",
             "\x02<NAME>\x02\x0310: the domain to look up,\x0f",
             "\x02 -s, --short\x02\x0310: only display the answer section\x0f",
@@ -223,8 +222,7 @@ fn indexes_plugins_with_commands() {
     assert_eq!(
         messages(&catalog(), "")[0],
         concat!(
-            "\x0310>\x0f\x02 Help\x02",
-            "\x0310: Usage: .help\x0f <plugin|command>",
+            "\x0310>\x0f\x02 Help:\x02\x0310 Usage: .help\x0f <plugin|command>",
             "\x0310 Plugins:\x0f alert\x0310,\x0f dig\x0310,\x0f imdb\x0310,\x0f \
              openweathermap",
         )
@@ -236,11 +234,11 @@ fn lists_plugin_commands() {
     let cases = [
         (
             "openweathermap",
-            "\x0310>\x0f\x02 Help (openweathermap)\x02\x0310: Commands:\x0f .weather",
+            "\x0310>\x0f\x02 Help\x02\x0310 (\x0fopenweathermap\x0310): Commands:\x0f .weather",
         ),
         (
             "hooks",
-            "\x0310>\x0f\x02 Help (hooks)\x02\x0310: Commands:\x0f",
+            "\x0310>\x0f\x02 Help\x02\x0310 (\x0fhooks\x0310): Commands:\x0f",
         ),
     ];
 
@@ -254,7 +252,7 @@ fn reports_unmatched_queries() {
     let rendered = messages(&catalog(), "missing");
 
     assert_eq!(rendered.len(), 1);
-    assert!(rendered[0].starts_with("\x0310>\x0f\x02 Help\x02"));
+    assert!(rendered[0].starts_with("\x0310>\x0f\x02 Help:\x02"));
     assert!(rendered[0].contains("no plugin or command matches"));
 }
 
@@ -297,7 +295,7 @@ fn splits_long_lists_into_unheaded_continuations() {
             .iter()
             .all(|message| message.len() <= MAX_MESSAGE_LENGTH)
     );
-    assert!(rendered[0].starts_with("\x0310>\x0f\x02 Help\x02"));
+    assert!(rendered[0].starts_with("\x0310>\x0f\x02 Help:\x02"));
     assert!(rendered[0].contains("plugin-000"));
     assert!(rendered[1].contains("plugin-"));
     assert!(!rendered[1].contains("Help"));

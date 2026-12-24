@@ -23,5 +23,6 @@ pub use budget::{MAX_LISTING_LENGTH, append_entries_with_more, append_entries_wi
 pub use formatting::{strip_control_chars, strip_formatting, unstyle_text};
 pub use reply::{
     BOLD, COLOR, LABELED_PREFIX_BYTES, PLAIN_REPLY_PREFIX, REPLY_MARKER, RESET, labeled_reply,
-    labeled_reply_prefix, plain_reply, usage_line, write_labeled_reply_prefix,
+    labeled_reply_prefix, labeled_reply_with_subject, plain_reply, usage_line,
+    write_labeled_reply_prefix,
 };

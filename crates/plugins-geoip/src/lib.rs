@@ -9,6 +9,7 @@
 //! variable; a missing key fails plugin initialization and the plugin is skipped at startup.
 
 use std::fmt::{self, Display};
+use std::net::IpAddr;
 
 use clap::Parser;
 use hickory_resolver::{
@@ -24,7 +25,7 @@ use url::Host;
 use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_plugin::irc::{
-    COLOR, RESET, labeled_reply, labeled_reply_prefix, send_reply, unstyle_text,
+    COLOR, RESET, labeled_reply, labeled_reply_with_subject, send_reply, unstyle_text,
 };
 use zeta_plugin::{Chain, Client, Context, ZetaError, plugin, plugin_err, resolve_secret};
 
@@ -69,7 +70,7 @@ pub enum Error {
     #[error("domain resolved no records")]
     NoDomainRecords,
     /// The input is neither a domain nor an IP address.
-    #[error("invalid input")]
+    #[error("not a valid domain or IP address")]
     InvalidInput,
 }
 
@@ -188,8 +189,8 @@ impl Display for IpInfo {
             }
 
             // Every part ends in the reply color, so a plain space between parts keeps the
-            // separator cyan.
-            write!(fmt, "{label}:{RESET} {}", unstyle_text(value))?;
+            // separator and the next label cyan.
+            write!(fmt, "{label}:{RESET} {}{COLOR}", unstyle_text(value))?;
             wrote = true;
         }
 
@@ -201,59 +202,89 @@ impl Display for IpInfo {
     }
 }
 
+/// Formats `ip` in its canonical short form when it parses as an IP address.
+///
+/// The API returns IPv6 addresses fully expanded; parsing and formatting through [`IpAddr`]
+/// compresses them, e.g. `2a09:5e41:0823:0470:0000:0000:0000:0000` becomes
+/// `2a09:5e41:823:470::`. Other text is kept as an unstyled fallback.
+fn canonical_ip(ip: &str) -> String {
+    ip.parse::<IpAddr>().map_or_else(
+        |_| unstyle_text(ip).into_owned(),
+        |address| address.to_string(),
+    )
+}
+
 /// Renders `info` as the labeled reply line the `.geoip` command sends.
 fn reply(info: &IpInfo) -> String {
-    format!(
-        "{}({RESET}{}{COLOR}): {info}",
-        labeled_reply_prefix("GeoIP"),
-        unstyle_text(&info.ip)
-    )
+    labeled_reply_with_subject("GeoIP", &canonical_ip(&info.ip), info)
+}
+
+/// A parsed `.geoip` argument: an address literal or a domain to resolve.
+#[derive(Debug)]
+enum LookupInput {
+    /// An IP address literal, accepting both bare and bracketed IPv6 forms.
+    Address(IpAddr),
+    /// A domain name to resolve.
+    Domain(String),
+}
+
+/// Parses input as an IP address literal or a domain.
+///
+/// Unlike `url::Host::parse`, which only accepts IPv6 literals wrapped in brackets, bare IPv6
+/// addresses are accepted as well.
+fn parse_input(input: &str) -> Result<LookupInput, Error> {
+    match Host::parse(input) {
+        Ok(Host::Ipv4(address)) => Ok(LookupInput::Address(address.into())),
+        Ok(Host::Ipv6(address)) => Ok(LookupInput::Address(address.into())),
+        Ok(Host::Domain(domain)) => Ok(LookupInput::Domain(domain)),
+        Err(_) => input
+            .parse::<IpAddr>()
+            .map(LookupInput::Address)
+            .map_err(|_| Error::InvalidInput),
+    }
 }
 
 impl GeoIp {
     /// Resolves `domain` to its first address through the plugin's Cloudflare-over-TLS
     /// resolver. IP address literals are returned as they are.
     async fn resolve_domain(&self, domain: &str) -> Result<String, Error> {
-        match Host::parse(domain) {
-            Ok(Host::Ipv4(addr)) => Ok(addr.to_string()),
-            Ok(Host::Ipv6(addr)) => Ok(addr.to_string()),
-            Ok(Host::Domain(domain)) => {
-                // `dns.question.name` is the OpenTelemetry convention for the name a DNS query
-                // asks for: https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
-                debug!(dns.question.name = %domain, "resolving domain");
+        let domain = match parse_input(domain)? {
+            LookupInput::Address(address) => return Ok(address.to_string()),
+            LookupInput::Domain(domain) => domain,
+        };
 
-                let span = tracing::info_span!("dns.lookup", dns.question.name = %domain);
+        // `dns.question.name` is the OpenTelemetry convention for the name a DNS query asks
+        // for: https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
+        debug!(dns.question.name = %domain, "resolving domain");
 
-                let lookup = self
-                    .resolver
-                    .lookup_ip(domain)
-                    .instrument(span)
-                    .await
-                    .map_err(Error::Resolve)?;
+        let span = tracing::info_span!("dns.lookup", dns.question.name = %domain);
 
-                // `dns.answers` is the OpenTelemetry convention for the addresses a lookup
-                // resolved to:
-                // https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
-                // The string array is built only when debug logging is on: the collection
-                // itself would run for every lookup even when the event is filtered out.
-                if tracing::enabled!(tracing::Level::DEBUG) {
-                    let addresses: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
+        let lookup = self
+            .resolver
+            .lookup_ip(domain)
+            .instrument(span)
+            .await
+            .map_err(Error::Resolve)?;
 
-                    if !addresses.is_empty() {
-                        // The answers are a string array per convention; tracing macros have no
-                        // array value type, so they go through Debug as a single string.
-                        debug!(dns.answers = ?addresses, "resolved domain");
-                    }
-                }
+        // `dns.answers` is the OpenTelemetry convention for the addresses a lookup resolved to:
+        // https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
+        // The string array is built only when debug logging is on: the collection itself would
+        // run for every lookup even when the event is filtered out.
+        if tracing::enabled!(tracing::Level::DEBUG) {
+            let addresses: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
 
-                lookup
-                    .iter()
-                    .next()
-                    .ok_or_else(|| Error::NoDomainRecords)
-                    .map(|ip| ip.to_string())
+            if !addresses.is_empty() {
+                // The answers are a string array per convention; tracing macros have no array
+                // value type, so they go through Debug as a single string.
+                debug!(dns.answers = ?addresses, "resolved domain");
             }
-            Err(_) => Err(Error::InvalidInput),
         }
+
+        lookup
+            .iter()
+            .next()
+            .ok_or_else(|| Error::NoDomainRecords)
+            .map(|ip| ip.to_string())
     }
 
     /// Geolocates `name`, a domain or IP address, through the ip2location.io API.
@@ -343,13 +374,13 @@ mod tests {
             "Copenhagen",
         );
 
-        // The parts are separated by a single space and end in `RESET`, so the separator keeps
-        // the reply color.
+        // Every part ends with the reply color restored, so the single-space separators and
+        // the following labels stay cyan.
         assert_eq!(
             info.to_string(),
             format!(
-                "AS:{RESET} Cloudflare ASN:{RESET} 13335 Country:{RESET} Denmark \
-                 Region:{RESET} Capital Region City:{RESET} Copenhagen"
+                "AS:{RESET} Cloudflare{COLOR} ASN:{RESET} 13335{COLOR} Country:{RESET} Denmark{COLOR} \
+                 Region:{RESET} Capital Region{COLOR} City:{RESET} Copenhagen{COLOR}"
             )
         );
     }
@@ -380,7 +411,7 @@ mod tests {
 
         assert_eq!(
             info.to_string(),
-            format!("Country:{RESET} Denmark City:{RESET} Copenhagen")
+            format!("Country:{RESET} Denmark{COLOR} City:{RESET} Copenhagen{COLOR}")
         );
     }
 
@@ -398,10 +429,61 @@ mod tests {
         assert_eq!(
             reply(&info),
             format!(
-                "{}({RESET}203.0.113.1{COLOR}): AS:{RESET} Cloudflare ASN:{RESET} 13335 \
-                 Country:{RESET} Denmark",
-                labeled_reply_prefix("GeoIP")
+                "\x0310>\x0f\x02 GeoIP\x02\x0310 ({RESET}203.0.113.1{COLOR}): \
+                 AS:{RESET} Cloudflare{COLOR} ASN:{RESET} 13335{COLOR} \
+                 Country:{RESET} Denmark{COLOR}"
             )
+        );
+    }
+
+    #[test]
+    fn reply_shortens_expanded_ipv6_addresses() {
+        let mut info = ip_info("Cloudflare", "13335", "Denmark", "", "");
+        info.ip = "2a09:5e41:0823:0470:0000:0000:0000:0000".to_owned();
+
+        assert_eq!(
+            canonical_ip(&info.ip),
+            "2a09:5e41:823:470::",
+            "the API address should be canonicalized"
+        );
+        assert!(
+            reply(&info).contains(&format!("({RESET}2a09:5e41:823:470::{COLOR})")),
+            "{}",
+            reply(&info)
+        );
+    }
+
+    #[test]
+    fn parses_bare_and_bracketed_ip_literals() {
+        let cases = [
+            ("2606:4700:440a::6812:263d", "2606:4700:440a::6812:263d"),
+            (
+                "[2a09:5e41:0823:0470:0000:0000:0000:0000]",
+                "2a09:5e41:823:470::",
+            ),
+            ("203.0.113.1", "203.0.113.1"),
+        ];
+
+        for (input, expected) in cases {
+            let address = match parse_input(input).expect("input should parse") {
+                LookupInput::Address(address) => address.to_string(),
+                LookupInput::Domain(domain) => panic!("expected an address, got {domain}"),
+            };
+
+            assert_eq!(address, expected, "{input}");
+        }
+
+        assert!(matches!(
+            parse_input("example.com"),
+            Ok(LookupInput::Domain(domain)) if domain == "example.com"
+        ));
+        assert!(matches!(
+            parse_input("not a domain or address"),
+            Err(Error::InvalidInput)
+        ));
+        assert_eq!(
+            Error::InvalidInput.to_string(),
+            "not a valid domain or IP address"
         );
     }
 }

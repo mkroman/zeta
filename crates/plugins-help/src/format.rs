@@ -16,7 +16,7 @@ mod tests;
 mod usage;
 
 use zeta_plugin::PluginCatalog;
-use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER, RESET};
+use zeta_plugin::irc::labeled_reply;
 
 use self::catalog::{command_messages, find_command, find_plugin, index_messages, plugin_messages};
 
@@ -45,19 +45,8 @@ pub(crate) fn messages(catalog: &PluginCatalog, query: &str) -> Vec<String> {
         return plugin_messages(plugin);
     }
 
-    vec![format!(
-        "{}{}",
-        heading(""),
-        gray(&format!(" no plugin or command matches `{query}`"))
+    vec![labeled_reply(
+        "Help",
+        format_args!("no plugin or command matches `{query}`"),
     )]
-}
-
-/// Formats the header of a help reply, with `subject` appended inside the bold heading.
-pub(crate) fn heading(subject: &str) -> String {
-    format!("{REPLY_MARKER}{RESET}{BOLD} Help{subject}{BOLD}")
-}
-
-/// Formats `s` in the muted scaffolding color.
-pub(crate) fn gray(s: &str) -> String {
-    format!("{COLOR}{s}{RESET}")
 }

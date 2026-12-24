@@ -39,6 +39,18 @@ const REPLY_BODY_RESERVE: usize = 256;
 pub const LABELED_PREFIX_BYTES: usize =
     REPLY_MARKER.len() + RESET.len() + BOLD.len() + 1 + 1 + BOLD.len() + COLOR.len() + 1;
 
+/// The bytes [`labeled_reply_with_subject`] writes besides the label, subject and message.
+const LABELED_SUBJECT_PREFIX_BYTES: usize = REPLY_MARKER.len()
+    + RESET.len()
+    + BOLD.len()
+    + 1
+    + BOLD.len()
+    + COLOR.len()
+    + " (".len()
+    + RESET.len()
+    + COLOR.len()
+    + "): ".len();
+
 /// Writes `message` into `reply`.
 ///
 /// Outlined and non-generic: the reply builders are generic over the message's `Display` type,
@@ -61,6 +73,38 @@ fn write_display(reply: &mut String, message: &dyn fmt::Display) {
 pub fn labeled_reply(label: &str, message: impl fmt::Display) -> String {
     let mut reply = String::with_capacity(LABELED_PREFIX_BYTES + label.len() + REPLY_BODY_RESERVE);
     write_labeled_reply_prefix(&mut reply, label);
+    write_display(&mut reply, &message);
+
+    reply
+}
+
+/// Format `message` as a reply labeled `label` with a parenthesized `subject`.
+///
+/// The reply starts with [`REPLY_MARKER`], followed by the bold label, a reset-colored subject in
+/// reply-colored parentheses, and a reply-colored colon, e.g.
+/// `> GeoIP (203.0.113.1): <message>`.
+#[inline]
+#[must_use]
+pub fn labeled_reply_with_subject(
+    label: &str,
+    subject: &str,
+    message: impl fmt::Display,
+) -> String {
+    let mut reply = String::with_capacity(
+        LABELED_SUBJECT_PREFIX_BYTES + label.len() + subject.len() + REPLY_BODY_RESERVE,
+    );
+    reply.push_str(REPLY_MARKER);
+    reply.push_str(RESET);
+    reply.push_str(BOLD);
+    reply.push(' ');
+    reply.push_str(label);
+    reply.push_str(BOLD);
+    reply.push_str(COLOR);
+    reply.push_str(" (");
+    reply.push_str(RESET);
+    reply.push_str(subject);
+    reply.push_str(COLOR);
+    reply.push_str("): ");
     write_display(&mut reply, &message);
 
     reply
@@ -167,6 +211,14 @@ mod tests {
     }
 
     #[test]
+    fn labeled_reply_with_subject_formats_the_subject_in_parentheses() {
+        assert_eq!(
+            labeled_reply_with_subject("GeoIP", "203.0.113.1", "hello"),
+            "\x0310>\x0f\x02 GeoIP\x02\x0310 (\x0f203.0.113.1\x0310): hello"
+        );
+    }
+
+    #[test]
     fn plain_reply_prefixes_the_message_with_the_marker() {
         assert_eq!(plain_reply("No results found"), "\x0310> No results found");
     }
@@ -195,6 +247,14 @@ mod tests {
     )]
     fn labeled_reply_panics_when_the_display_implementation_fails() {
         let _ = labeled_reply("Twitch", FailingDisplay);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "a formatting trait implementation returned an error when the underlying stream did not"
+    )]
+    fn labeled_reply_with_subject_panics_when_the_display_implementation_fails() {
+        let _ = labeled_reply_with_subject("GeoIP", "203.0.113.1", FailingDisplay);
     }
 
     #[test]
