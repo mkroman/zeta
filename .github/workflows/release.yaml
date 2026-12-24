@@ -158,6 +158,8 @@ jobs:
             echo "PATH=${shim}:${PATH}"
             # BoringSSL is C++; link its runtime statically for a dependency-free binary.
             echo "BORING_BSSL_RUST_CPPLIB=static=stdc++"
+            # Bindgen runs host libclang; point it at the target's musl headers instead of host glibc.
+            printf 'BINDGEN_EXTRA_CLANG_ARGS_%s=-isystem %s/%s/include\n' "${cc_env}" "${root}" "${triple}"
             echo "CARGO_TARGET_${target_env}_LINKER=${root}/bin/${triple}-gcc"
             # Target-scoped so host build scripts and proc macros keep glibc paths.
             echo "CARGO_TARGET_${target_env}_RUSTFLAGS=-L native=${root}/${triple}/lib"
