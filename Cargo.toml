@@ -86,7 +86,7 @@ rand = "0.10.1"
 rand_mt = "6"
 reddit = { path = "crates/reddit" }
 reqwest = { version = "0.13.1", default-features = false, features = ["charset", "http2", "system-proxy", "json", "query"] }
-rink-core = { git = "https://codeberg.org/tiffany/rink", rev = "1837944d3361420de27acd3035adba07c3bd375d" }
+rink-core = { git = "https://github.com/mkroman/zeta", rev = "1837944d3361420de27acd3035adba07c3bd375d" }
 # `aws-lc-rs` is the only built-in rustls provider with post-quantum key exchange
 # (`X25519MLKEM768`); `ring` is deprecated for lacking post-quantum support. Every
 # TLS consumer in the workspace selects this provider: `irc/tls-rust` (tokio-rustls),
