@@ -131,13 +131,15 @@ jobs:
           TARGET: ${{ matrix.target }}
           CROSS: ${{ matrix.cross }}
           CROSS_SHA256: ${{ matrix.cross_sha256 }}
+          # Mirrored in the toolchains-1 release so release runs don't depend on musl.cc.
+          TOOLCHAIN_MIRROR: https://github.com/mkroman/zeta/releases/download/toolchains-1
         run: |-
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake libclang-dev
 
           tgz="${RUNNER_TEMP}/${CROSS}.tgz"
-          curl -fsSL --retry 5 -o "${tgz}" "https://musl.cc/${CROSS}.tgz"
+          curl -fsSL --retry 3 --connect-timeout 20 -o "${tgz}" "${TOOLCHAIN_MIRROR}/${CROSS}.tgz"
           echo "${CROSS_SHA256}  ${tgz}" | sha256sum --check
           tar -xzf "${tgz}" -C "${RUNNER_TEMP}"
 
