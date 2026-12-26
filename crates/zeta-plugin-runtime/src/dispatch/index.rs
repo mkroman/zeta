@@ -425,7 +425,7 @@ impl EventIndex {
         // The retained URLs are collected before the message is shared, so a `PRIVMSG` that
         // carries no URL (or only filtered ones) still does not allocate the shared message.
         // The subscriber list is resolved by borrowed host while the URL is still unshared.
-        let mut seen: SmallVec<[UrlDispatch<'_>; 4]> = SmallVec::new();
+        let mut seen: SmallVec<UrlDispatch<'_>, 4> = SmallVec::new();
 
         // Deduplication shares the parsed URL with the event instead of hashing a deep copy
         // into a set; a message rarely carries more than a handful of URLs.
