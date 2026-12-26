@@ -18,7 +18,7 @@ fn path_segments_keeps_typical_urls_off_the_heap() {
     let info = measure(|| {
         let segments = zeta_url::path_segments(&typical).expect("the URL has segments");
 
-        assert_eq!(segments.as_slice(), ["a", "b"]);
+        assert_eq!(segments.as_ref(), ["a", "b"]);
         std::hint::black_box(&segments);
     });
 

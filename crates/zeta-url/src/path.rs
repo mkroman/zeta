@@ -21,8 +21,8 @@ const INLINE_SEGMENTS: usize = 6;
 /// The `url` crate keeps path segments percent-encoded, and a trailing slash shows up as an empty
 /// final segment, which otherwise has to be special-cased in every path parser.
 #[must_use]
-pub fn path_segments(url: &Url) -> Option<SmallVec<[&str; INLINE_SEGMENTS]>> {
-    let mut segments: SmallVec<[&str; INLINE_SEGMENTS]> = url.path_segments()?.collect();
+pub fn path_segments(url: &Url) -> Option<SmallVec<&str, INLINE_SEGMENTS>> {
+    let mut segments: SmallVec<&str, INLINE_SEGMENTS> = url.path_segments()?.collect();
 
     if segments.last() == Some(&"") {
         segments.pop();
@@ -98,7 +98,7 @@ mod tests {
     fn path_segments_should_drop_the_trailing_slash_segment() {
         let url = Url::parse("https://example.com/a/b/").unwrap();
 
-        assert_eq!(path_segments(&url).unwrap().as_slice(), ["a", "b"]);
+        assert_eq!(path_segments(&url).unwrap().as_ref(), ["a", "b"]);
 
         let url = Url::parse("https://example.com/").unwrap();
 
