@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-ARG RUST_VERSION=1.100-bookworm
+ARG RUST_VERSION=1.101-bookworm
 
 # Official mise image, pinned by digest so the tool bootstrap is reproducible.
 FROM ghcr.io/jdx/mise:2026.12.9@sha256:043011abd1cfdbcab5e657f625b3ec3867b694a0ebe15da9a140e80ab84b0f9c AS mise
