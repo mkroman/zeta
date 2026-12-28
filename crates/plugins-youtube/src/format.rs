@@ -57,7 +57,7 @@ impl YouTube {
                 category.snippet.title.as_str()
             });
 
-        format_video_message(video, category, video.view_count())
+        format_video_message(video, category)
     }
 }
 
@@ -123,19 +123,15 @@ pub(crate) fn video_error_reply(error: &Error) -> String {
     }
 }
 
-/// Formats the message describing `video`, using the resolved `category` and `view_count`.
+/// Formats the message describing `video`, using the resolved `category`.
 ///
 /// Live and upcoming broadcasts — including premieres, which the API reports as `"live"` or
 /// `"upcoming"` — are described as live streams along with their category and current number
-/// of concurrent viewers (falling back to the total `view_count` when unavailable), while
-/// regular videos include only their duration. When no viewer or view count is available
-/// (`view_count` is `None` and, for live streams, `concurrentViewers` is too), the count is
-/// omitted rather than reported as zero.
-pub(crate) fn format_video_message(
-    video: &Video,
-    category: &str,
-    view_count: Option<u64>,
-) -> String {
+/// of concurrent viewers (falling back to the total [`Video::view_count`] when unavailable),
+/// while regular videos include only their duration. When no viewer or view count is available
+/// ([`Video::view_count`] is `None` and, for live streams, `concurrentViewers` is too), the
+/// count is omitted rather than reported as zero.
+pub(crate) fn format_video_message(video: &Video, category: &str) -> String {
     let snippet = video.snippet.as_ref();
     let title = snippet.map_or_else(|| "‽".to_string(), |s| sanitize_html(&s.title));
     let channel_name = snippet.map_or_else(
@@ -143,6 +139,7 @@ pub(crate) fn format_video_message(
         |s| sanitize_html(&s.channel_title),
     );
     let category = sanitize_html(category);
+    let view_count = video.view_count();
 
     let is_live_stream =
         snippet.is_some_and(|s| matches!(s.live_broadcast_content.as_str(), "live" | "upcoming"));

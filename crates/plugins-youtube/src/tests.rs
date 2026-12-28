@@ -53,6 +53,14 @@ fn test_video(
     }
 }
 
+/// Sets `video`'s statistics to report the given total view count.
+fn with_view_count(mut video: Video, count: Option<u64>) -> Video {
+    video.statistics = count.map(|count| Statistics {
+        view_count: Some(count.to_string()),
+    });
+    video
+}
+
 #[test]
 fn formats_search_failures() {
     assert_eq!(
@@ -100,17 +108,17 @@ fn only_youtube_urls_are_treated_as_links_by_the_command() {
 
 #[test]
 fn formats_video_message() {
-    let video = test_video("none", Some("PT1H2M20S"), None);
+    let video = with_view_count(test_video("none", Some("PT1H2M20S"), None), Some(123_456));
 
     assert_eq!(
-        format_video_message(&video, "Music", Some(123_456)),
+        format_video_message(&video, "Music"),
         "\x0310> “\x0fTest Video\x0310” is a\x0f 1h 2m 20s\x0310 video by\x0f Test Channel\x0310 with\x0f 123,456\x0310 views",
     );
 }
 
 #[test]
 fn unescapes_html_entities_in_video_metadata() {
-    let mut video = test_video("none", Some("PT1H2M20S"), None);
+    let mut video = with_view_count(test_video("none", Some("PT1H2M20S"), None), Some(1));
     let snippet = video
         .snippet
         .as_mut()
@@ -119,11 +127,7 @@ fn unescapes_html_entities_in_video_metadata() {
     snippet.channel_title = "Ben &amp; Jerry".to_string();
 
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "Film &amp; Animation",
-            Some(1)
-        )),
+        irc::strip_formatting(&format_video_message(&video, "Film &amp; Animation")),
         "> “Fish & Chips” is a 1h 2m 20s video by Ben & Jerry with 1 view",
     );
 }
@@ -159,71 +163,62 @@ fn formats_video_message_variants() {
     let cases = [
         (
             "unknown duration",
-            test_video("none", None, None),
+            with_view_count(test_video("none", None, None), Some(1)),
             "Music",
-            Some(1),
             "> “Test Video” is an unknown duration video by Test Channel with 1 view",
         ),
         (
             "missing contentDetails",
-            missing_content_details,
+            with_view_count(missing_content_details, Some(1)),
             "Music",
-            Some(1),
             "> “Test Video” is an unknown duration video by Test Channel with 1 view",
         ),
         (
             "P0D duration",
-            test_video("none", Some("P0D"), None),
+            with_view_count(test_video("none", Some("P0D"), None), Some(1)),
             "Music",
-            Some(1),
             "> “Test Video” is an unknown duration video by Test Channel with 1 view",
         ),
         (
             "live stream prefers concurrent viewers",
-            test_video("live", None, Some("1234")),
+            with_view_count(test_video("live", None, Some("1234")), Some(42)),
             "Music",
-            Some(42),
             "> “Test Video” is a Music live stream by Test Channel with 1,234 viewers",
         ),
         (
             "vowel category takes an article",
-            test_video("live", None, Some("1234")),
+            with_view_count(test_video("live", None, Some("1234")), Some(42)),
             "Education",
-            Some(42),
             "> “Test Video” is an Education live stream by Test Channel with 1,234 viewers",
         ),
         (
             "upcoming stream falls back to total views",
-            test_video("upcoming", None, None),
+            with_view_count(test_video("upcoming", None, None), Some(42)),
             "Music",
-            Some(42),
             "> “Test Video” is a Music live stream by Test Channel with 42 views",
         ),
         (
             "live stream prefers concurrent viewers over hidden total views",
-            test_video("live", None, Some("7")),
+            with_view_count(test_video("live", None, Some("7")), None),
             "Music",
-            None,
             "> “Test Video” is a Music live stream by Test Channel with 7 viewers",
         ),
         (
             "hidden total views on a regular video",
-            test_video("none", Some("PT1H2M20S"), None),
+            with_view_count(test_video("none", Some("PT1H2M20S"), None), None),
             "Music",
-            None,
             "> “Test Video” is a 1h 2m 20s video by Test Channel",
         ),
         (
             "no viewer or view counts on a live stream",
-            test_video("live", None, None),
+            with_view_count(test_video("live", None, None), None),
             "Music",
-            None,
             "> “Test Video” is a Music live stream by Test Channel",
         ),
     ];
 
-    for (case, video, category, view_count, expected) in cases {
-        let formatted = irc::strip_formatting(&format_video_message(&video, category, view_count));
+    for (case, video, category, expected) in cases {
+        let formatted = irc::strip_formatting(&format_video_message(&video, category));
 
         assert_eq!(formatted, expected, "{case}");
     }
@@ -252,11 +247,7 @@ fn formats_upcoming_premiere_without_duration() {
     assert_eq!(details.duration, None);
 
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "Science &amp; Technology",
-            video.view_count()
-        )),
+        irc::strip_formatting(&format_video_message(&video, "Science &amp; Technology")),
         "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel with 0 views",
     );
 }
@@ -272,11 +263,7 @@ fn formats_live_premiere_without_duration() {
     assert_eq!(details.duration, None);
 
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "Science & Technology",
-            video.view_count()
-        )),
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology")),
         "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel with 1,234 viewers",
     );
 }
@@ -287,11 +274,7 @@ fn formats_live_premiere_with_hidden_view_counts() {
 
     assert_eq!(video.view_count(), None);
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "Science & Technology",
-            video.view_count()
-        )),
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology")),
         "> “We Built Something Drones Should Be Afraid Of...” is a Science & Technology live stream by Test Channel",
     );
 }
@@ -302,11 +285,7 @@ fn formats_completed_premiere_as_regular_video_despite_live_details() {
 
     assert!(video.live_streaming_details.is_some());
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "Science & Technology",
-            video.view_count()
-        )),
+        irc::strip_formatting(&format_video_message(&video, "Science & Technology")),
         "> “We Built Something Drones Should Be Afraid Of...” is a 14m 3s video by Test Channel with 4,210 views",
     );
 }
@@ -316,11 +295,7 @@ fn formats_live_stream_with_p0d_duration() {
     let video = video_fixture("live_stream_p0d");
 
     assert_eq!(
-        irc::strip_formatting(&format_video_message(
-            &video,
-            "News & Politics",
-            video.view_count()
-        )),
+        irc::strip_formatting(&format_video_message(&video, "News & Politics")),
         "> “News Livestream” is a News & Politics live stream by News Channel with 712 viewers",
     );
 }

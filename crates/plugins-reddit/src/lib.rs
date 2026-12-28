@@ -10,7 +10,7 @@
 use reddit::{Error as RedditError, Link, Submission, Subreddit, URL_HOSTS};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
+use tracing::{debug, warn};
 
 use zeta_mirror::{MediaId, MirrorHandle};
 use zeta_plugin::irc;
@@ -118,10 +118,7 @@ impl Reddit {
                         .await?;
                 }
                 Err(err) => {
-                    warn!(
-                        exception.message = %Chain(&err),
-                        "could not resolve the reddit video link"
-                    );
+                    log_lookup_failure("could not resolve the reddit video link", &err);
 
                     send_reply(client, channel, plain_reply(video_reply(&err)))?;
                 }
@@ -132,10 +129,7 @@ impl Reddit {
                         .await?;
                 }
                 Err(err) => {
-                    warn!(
-                        exception.message = %Chain(&err),
-                        "could not resolve the reddit image link"
-                    );
+                    log_lookup_failure("could not resolve the reddit image link", &err);
 
                     send_reply(client, channel, plain_reply(image_reply(&err)))?;
                 }
@@ -161,10 +155,7 @@ impl Reddit {
                         send_reply(client, channel, format_subreddit(&subreddit))?;
                     }
                     Err(err) => {
-                        warn!(
-                            exception.message = %Chain(&err),
-                            "could not fetch the reddit subreddit details"
-                        );
+                        log_lookup_failure("could not fetch the reddit subreddit details", &err);
 
                         send_reply(client, channel, plain_reply(subreddit_reply(&err)))?;
                     }
@@ -193,10 +184,7 @@ impl Reddit {
                 }
             }
             Err(err) => {
-                warn!(
-                    exception.message = %Chain(&err),
-                    "could not resolve the reddit shortened link"
-                );
+                log_lookup_failure("could not resolve the reddit shortened link", &err);
 
                 send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
             }
@@ -218,10 +206,7 @@ impl Reddit {
                     .await?;
             }
             Err(err) => {
-                warn!(
-                    exception.message = %Chain(&err),
-                    "could not fetch the reddit submission details"
-                );
+                log_lookup_failure("could not fetch the reddit submission details", &err);
 
                 send_reply(client, channel, plain_reply(submission_reply(&err)))?;
             }
@@ -266,6 +251,30 @@ impl Reddit {
         }
 
         Ok(())
+    }
+}
+
+/// Returns whether the error is an expected user-input or domain miss rather than an
+/// unexpected failure.
+const fn is_expected_miss(error: &RedditError) -> bool {
+    matches!(
+        error,
+        RedditError::SubmissionNotFound
+            | RedditError::SubredditNotFound
+            | RedditError::InvalidId
+            | RedditError::InvalidSubreddit
+            | RedditError::InvalidUsername
+            | RedditError::InvalidImagePath
+            | RedditError::RedirectRedditLink
+    )
+}
+
+/// Logs a failed lookup once at the level matching its expectedness, alongside `Chain` detail.
+fn log_lookup_failure(context: &'static str, error: &RedditError) {
+    if is_expected_miss(error) {
+        debug!(exception.message = %Chain(error), "{context}");
+    } else {
+        warn!(exception.message = %Chain(error), "{context}");
     }
 }
 
@@ -491,6 +500,23 @@ mod tests {
             "could not resolve the shortened link"
         );
         assert!(!submission_reply(&RedditError::InvalidResponse).contains("deserialize"));
+    }
+
+    #[test]
+    fn expected_misses_are_classified_by_domain() {
+        for error in [
+            RedditError::SubmissionNotFound,
+            RedditError::SubredditNotFound,
+            RedditError::InvalidId,
+            RedditError::InvalidSubreddit,
+            RedditError::InvalidUsername,
+            RedditError::InvalidImagePath,
+            RedditError::RedirectRedditLink,
+        ] {
+            assert!(is_expected_miss(&error), "{error:?} is an expected miss");
+        }
+
+        assert!(!is_expected_miss(&RedditError::InvalidResponse));
     }
 
     #[test]

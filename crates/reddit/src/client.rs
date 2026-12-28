@@ -4,7 +4,7 @@ use std::fmt;
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, LOCATION};
+use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Error as JsonError;
 use serde_path_to_error::Error as ErrorWithSerdePath;
@@ -12,9 +12,10 @@ use tracing::{Level, debug, instrument, trace};
 use url::Url;
 use zeta_http::json;
 use zeta_http::oauth::{TokenCache, TokenResponse};
+use zeta_http::{RedirectError, redirect_location};
 use zeta_url::RedactedUrl;
 
-use crate::urls::{classify_reddit_com_url, is_id, is_image_path, is_subreddit, is_username};
+use crate::urls::{classify_reddit_url, is_id, is_image_path, is_subreddit, is_username};
 use crate::{
     BASE_URL, Error, HTTP_TIMEOUT, Item, Link, OAUTH_BASE_URL, RequestError, Submission, Subreddit,
     TOKEN_URL, USER_AGENT,
@@ -298,8 +299,8 @@ impl Client {
     ///
     /// Returns [`Error::InvalidSubreddit`] if `subreddit` is not a valid subreddit name,
     /// [`Error::InvalidId`] if `id` is not a valid Reddit id, and otherwise an error if the
-    /// request fails, the link does not redirect, or the redirect target is not a comment or
-    /// submission link.
+    /// request fails, the link does not redirect, or the redirect target is not a Reddit
+    /// submission, comment, or gallery link.
     pub async fn resolve_shortened_link(&self, subreddit: &str, id: &str) -> Result<Link, Error> {
         let url = shortened_link_url(subreddit, id)?;
 
@@ -319,8 +320,8 @@ impl Client {
     ///
     /// Returns [`Error::InvalidUsername`] if `username` is not a valid Reddit username,
     /// [`Error::InvalidId`] if `id` is not a valid Reddit id, and otherwise an error if the
-    /// request fails, the link does not redirect, or the redirect target is not a comment or
-    /// submission link.
+    /// request fails, the link does not redirect, or the redirect target is not a Reddit
+    /// submission, comment, or gallery link.
     pub async fn resolve_user_shortened_link(
         &self,
         username: &str,
@@ -338,33 +339,16 @@ impl Client {
 
     /// Follows a shortened link's redirect and classifies its target.
     async fn resolve_short_url(&self, url: &str) -> Result<Link, Error> {
-        let url = self.get_redirect_location(url).await?;
+        let location =
+            redirect_location(self.http.head(url))
+                .await
+                .map_err(|error| match error {
+                    // `zeta_http::send` already logged the failed request inside its span.
+                    RedirectError::Request(error) => Error::Reqwest(error),
+                    other => Error::InvalidRedirect(other),
+                })?;
 
-        match classify_reddit_com_url(&url) {
-            Some(x @ (Link::Comment { .. } | Link::Submission { .. })) => Ok(x),
-            _ => Err(Error::RedirectRedditLink),
-        }
-    }
-
-    async fn get_redirect_location(&self, url: &str) -> Result<Url, Error> {
-        debug!(
-            url.full = %RedactedUrl::from_unparsed(url),
-            "fetching redirect location"
-        );
-        let request = self.http.head(url);
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Error::Reqwest(RequestError::from(error).logged(Level::DEBUG)))?;
-        let location = response
-            .headers()
-            .get(LOCATION)
-            .ok_or(Error::LocationHeaderMissing)?
-            .as_bytes();
-        let location = str::from_utf8(location).map_err(Error::LocationHeaderEncoding)?;
-        let location = Url::parse(location).map_err(Error::LocationHeaderUrl)?;
-
-        Ok(location)
+        classify_short_link_target(&location)
     }
 }
 
@@ -408,6 +392,19 @@ fn image_url(path: &str) -> Result<String, Error> {
     }
 
     Ok(format!("https://i.redd.it{path}"))
+}
+
+/// Selects a redirect target the plugin can summarize, rejecting non-Reddit hosts.
+fn classify_short_link_target(url: &Url) -> Result<Link, Error> {
+    match classify_reddit_url(url) {
+        Some(
+            link @ (Link::Submission { .. }
+            | Link::CommentsPage { .. }
+            | Link::Comment { .. }
+            | Link::Gallery(_)),
+        ) => Ok(link),
+        _ => Err(Error::RedirectRedditLink),
+    }
 }
 
 /// Selects a submission from an API listing.
@@ -734,6 +731,127 @@ mod tests {
                 "{segment:?} should be rejected"
             );
         }
+    }
+
+    #[test]
+    fn short_link_target_accepts_only_reddit_summarizable_links() {
+        for (url, case) in [
+            (
+                "https://www.reddit.com/r/rust/comments/1abc/title",
+                "submission",
+            ),
+            ("https://np.reddit.com/comments/1abc", "comments page"),
+            ("https://www.reddit.com/gallery/1abc", "gallery"),
+            (
+                "https://www.reddit.com/r/rust/comments/1abc/title/def456/",
+                "comment",
+            ),
+            ("https://redd.it/1abc", "redd.it short link"),
+        ] {
+            let url = Url::parse(url).expect("the URL parses");
+            let link = classify_short_link_target(&url)
+                .unwrap_or_else(|error| panic!("{case}: {url} should classify: {error}"));
+
+            assert!(
+                matches!(
+                    link,
+                    Link::Submission { .. }
+                        | Link::CommentsPage { .. }
+                        | Link::Comment { .. }
+                        | Link::Gallery(_)
+                ),
+                "{case}: unexpected link {link:?}"
+            );
+        }
+
+        for (url, case) in [
+            (
+                "https://example.org/r/rust/comments/1abc/title",
+                "off-host submission",
+            ),
+            (
+                "https://i.redd.it/r/rust/comments/1abc",
+                "off-host media path",
+            ),
+            ("https://www.reddit.com/user/some_user", "user profile"),
+            ("https://www.reddit.com/r/rust", "subreddit"),
+        ] {
+            let url = Url::parse(url).expect("the URL parses");
+
+            assert!(
+                matches!(
+                    classify_short_link_target(&url),
+                    Err(Error::RedirectRedditLink)
+                ),
+                "{case}: {url} should be rejected"
+            );
+        }
+    }
+
+    /// Starts a loopback server that answers one request with `response` and returns its URL.
+    async fn one_shot_response(response: &'static str) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the test listener binds");
+        let addr = listener.local_addr().expect("the listener has an address");
+
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("the request arrives");
+            let mut request = [0_u8; 1024];
+            let _ = stream.read(&mut request).await;
+            stream
+                .write_all(response.as_bytes())
+                .await
+                .expect("the response is written");
+        });
+
+        format!("http://{addr}/short")
+    }
+
+    #[tokio::test]
+    async fn resolve_short_url_classifies_the_location_and_rejects_non_reddit_hosts() {
+        let client = Client::try_new("client id", "client secret").expect("the client builds");
+
+        let off_host = one_shot_response(
+            "HTTP/1.1 302 Found\r\nLocation: https://example.org/r/rust/comments/1abc/title\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(matches!(
+            client.resolve_short_url(&off_host).await,
+            Err(Error::RedirectRedditLink)
+        ));
+
+        let gallery = one_shot_response(
+            "HTTP/1.1 302 Found\r\nLocation: https://www.reddit.com/gallery/1abc\r\n\
+             Content-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(matches!(
+            client.resolve_short_url(&gallery).await,
+            Ok(Link::Gallery(id)) if id == "1abc"
+        ));
+
+        let missing =
+            one_shot_response("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        let redirect = match client.resolve_short_url(&missing).await {
+            Err(Error::InvalidRedirect(error)) => error,
+            other => panic!("expected InvalidRedirect, got {other:?}"),
+        };
+        assert_eq!(
+            redirect.to_string(),
+            "the response did not contain a location header"
+        );
+        assert_eq!(
+            std::error::Error::source(&Error::InvalidRedirect(redirect))
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("the response did not contain a location header")
+        );
     }
 
     /// The public methods reject a crafted segment before any token or HTTP work, so the mapped

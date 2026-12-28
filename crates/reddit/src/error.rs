@@ -1,10 +1,7 @@
 //! Error types for the Reddit client.
 
-use std::str::Utf8Error;
-
 use serde_json::Error as JsonError;
 use serde_path_to_error::Error as ErrorWithSerdePath;
-use url::ParseError;
 
 /// Re-export of the shared transport error, which strips the token-bearing request URL
 /// before anything formats it.
@@ -50,7 +47,7 @@ pub enum Error {
     /// The response body is in an unexpected format.
     #[error("could not deserialize response as it is in unexpected format")]
     InvalidResponse,
-    /// The short link did not redirect to a submission or comment.
+    /// The short link did not redirect to a submission, comment, or gallery link.
     #[error("expected the short link to redirect to a submission or comment")]
     RedirectRedditLink,
     /// The authentication token request could not be sent.
@@ -59,13 +56,7 @@ pub enum Error {
     /// The authentication token response could not be parsed.
     #[error("invalid auth token response")]
     InvalidAuthTokenResponse(#[source] RequestError),
-    /// The response did not contain the expected `Location` header.
-    #[error("the response did not contain a location header as expected")]
-    LocationHeaderMissing,
-    /// The response `Location` header contains invalid encoding.
-    #[error("the response location header contains invalid encoding")]
-    LocationHeaderEncoding(#[source] Utf8Error),
-    /// The response `Location` header is not a valid url.
-    #[error("the response location header is not a valid url")]
-    LocationHeaderUrl(#[source] ParseError),
+    /// The response `Location` header is missing or not a valid absolute URL.
+    #[error("the redirect location is invalid")]
+    InvalidRedirect(#[source] zeta_http::RedirectError),
 }
