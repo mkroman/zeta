@@ -5,6 +5,8 @@ use super::*;
 
 use zeta_test_support::assert_empty;
 
+use crate::test_support::{CONCURRENT_TASKS, spawn_and_join};
+
 fn ttl_map(ttl: Duration) -> TtlMap<String, u8> {
     TtlMap::new_with_negative_ttl(ttl, ttl / 2, 4)
 }
@@ -47,13 +49,11 @@ async fn concurrent_misses_for_the_same_key_refresh_once() {
     let cache = Arc::new(ttl_map(Duration::from_mins(1)));
     let refreshes = Arc::new(AtomicUsize::new(0));
 
-    let mut handles = Vec::new();
-
-    for _ in 0..8 {
+    let results = spawn_and_join(|| {
         let cache = Arc::clone(&cache);
         let refreshes = Arc::clone(&refreshes);
 
-        handles.push(tokio::spawn(async move {
+        async move {
             cache
                 .get_or_refresh("a".to_string(), || async {
                     refreshes.fetch_add(1, Ordering::SeqCst);
@@ -63,11 +63,12 @@ async fn concurrent_misses_for_the_same_key_refresh_once() {
                 })
                 .await
                 .unwrap()
-        }));
-    }
+        }
+    })
+    .await;
 
-    for handle in handles {
-        assert_eq!(handle.await.unwrap(), Some(7));
+    for result in results {
+        assert_eq!(result, Some(7));
     }
 
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
@@ -85,13 +86,11 @@ async fn concurrent_failures_leave_no_flight_entry() {
     let cache = Arc::new(ttl_map(Duration::from_mins(1)));
     let attempts = Arc::new(AtomicUsize::new(0));
 
-    let mut handles = Vec::new();
-
-    for _ in 0..8 {
+    let results = spawn_and_join(|| {
         let cache = Arc::clone(&cache);
         let attempts = Arc::clone(&attempts);
 
-        handles.push(tokio::spawn(async move {
+        async move {
             cache
                 .get_or_refresh("a".to_string(), || async {
                     attempts.fetch_add(1, Ordering::SeqCst);
@@ -99,16 +98,17 @@ async fn concurrent_failures_leave_no_flight_entry() {
                     Err::<Option<u8>, _>("denied")
                 })
                 .await
-        }));
-    }
+        }
+    })
+    .await;
 
-    for handle in handles {
-        assert_eq!(handle.await.unwrap(), Err("denied"));
+    for result in results {
+        assert_eq!(result, Err("denied"));
     }
 
     // Nothing is ever cached, so every task retried the refresh after the previous one
     // released its flight — and every one of them released its own afterwards.
-    assert_eq!(attempts.load(Ordering::SeqCst), 8);
+    assert_eq!(attempts.load(Ordering::SeqCst), CONCURRENT_TASKS);
     assert_eq!(cache.get(&"a".to_string()), None);
     assert_empty!(cache.flights.lock());
 }
