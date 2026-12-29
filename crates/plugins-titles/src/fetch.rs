@@ -11,6 +11,7 @@ use url::Url;
 
 use zeta_plugin::irc::{REPLY_MARKER, plain_reply, send_reply_via};
 use zeta_plugin::{Chain, Client, Context, PluginCatalog};
+use zeta_utils::text::strip_suffix_ignore_case;
 
 use crate::Titles;
 use crate::format::format_page;
@@ -145,16 +146,6 @@ pub(crate) fn is_binary_url(url: &Url) -> bool {
     zeta_url::last_path_segment(url).is_some_and(|segment| {
         BINARY_EXTENSIONS
             .iter()
-            .any(|extension| ends_with_ignore_ascii_case(segment, extension))
+            .any(|extension| strip_suffix_ignore_case(segment, extension).is_some())
     })
-}
-
-/// Whether `haystack` ends with `needle`, ignoring ASCII case and without allocating.
-#[must_use]
-pub(crate) fn ends_with_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
-    let Some(start) = haystack.len().checked_sub(needle.len()) else {
-        return false;
-    };
-
-    haystack.as_bytes()[start..].eq_ignore_ascii_case(needle.as_bytes())
 }

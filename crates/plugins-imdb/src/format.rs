@@ -7,7 +7,7 @@ use std::fmt::Write;
 use std::sync::OnceLock;
 
 use zeta_plugin::irc;
-use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER, RESET};
+use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER, RESET, emphasized};
 
 use super::model::{Person, Title};
 use zeta_utils::text::{TruncatableExt, format_number};
@@ -42,11 +42,11 @@ pub fn format_title(title: &Title) -> String {
     // (e.g. `Breaking Bad S01E01: Pilot`).
     if let Some(series) = title.series.as_ref().filter(|_| title.is_episode()) {
         if let Some(series_title) = &series.title {
-            let _ = write!(message, " {}\x0310", irc::unstyle_text(series_title));
+            let _ = write!(message, " {}{COLOR}", irc::unstyle_text(series_title));
         }
 
         if let Some(marker) = series.episode_marker() {
-            let _ = write!(message, " {marker}:\x0f");
+            let _ = write!(message, " {marker}:{RESET}");
         }
     }
 
@@ -55,19 +55,28 @@ pub fn format_title(title: &Title) -> String {
         .as_deref()
         .or(title.original_title.as_deref())
         .unwrap_or(&title.id);
-    let _ = write!(message, " {}\x0310", irc::unstyle_text(name));
+    let _ = write!(message, " {}{COLOR}", irc::unstyle_text(name));
     write_years(&mut message, title.year, title.end_year);
 
     if let Some(plot) = &title.plot {
-        let _ = write!(message, " Plot:\x0f {}\x0310", irc::unstyle_text(plot));
+        let _ = write!(
+            message,
+            " Plot:{}",
+            emphasized(format_args!(" {}", irc::unstyle_text(plot)))
+        );
     }
 
     if let Some(rating) = title.rating {
-        let _ = write!(message, " Rating:\x0f {rating:.1}\x0310/\x0f10\x0310");
         let _ = write!(
             message,
-            " (\x0f{}\x0310 votes)",
-            format_number(title.votes.unwrap_or_default())
+            " Rating:{}/{}",
+            emphasized(format_args!(" {rating:.1}")),
+            emphasized("10")
+        );
+        let _ = write!(
+            message,
+            " ({} votes)",
+            emphasized(format_number(title.votes.unwrap_or_default()))
         );
     }
 
@@ -79,11 +88,15 @@ pub fn format_title(title: &Title) -> String {
                 let _ = write!(message, ",");
             }
 
-            let _ = write!(message, "\x0f {}\x0310", irc::unstyle_text(genre));
+            let _ = write!(
+                message,
+                "{}",
+                emphasized(format_args!(" {}", irc::unstyle_text(genre)))
+            );
         }
     }
 
-    let _ = write!(message, " URL:\x0f https://imdb.com/title/{}", title.id);
+    let _ = write!(message, " URL:{RESET} https://imdb.com/title/{}", title.id);
 
     message
 }
@@ -95,7 +108,7 @@ pub fn format_person(person: &Person) -> String {
     let mut message = String::with_capacity(prefix.len() + 256);
     message.push_str(prefix);
     let name = person.name.as_deref().unwrap_or(&person.id);
-    let _ = write!(message, " {}\x0310", irc::unstyle_text(name));
+    let _ = write!(message, " {}{COLOR}", irc::unstyle_text(name));
     write_life_years(&mut message, person.birth_year, person.death_year);
 
     if !person.known_for.is_empty() {
@@ -107,7 +120,11 @@ pub fn format_person(person: &Person) -> String {
             }
 
             let name = title.title.as_deref().unwrap_or(&title.id);
-            let _ = write!(message, "\x0f {}\x0310", irc::unstyle_text(name));
+            let _ = write!(
+                message,
+                "{}",
+                emphasized(format_args!(" {}", irc::unstyle_text(name)))
+            );
             write_years(&mut message, title.year, title.end_year);
         }
     }
@@ -116,12 +133,12 @@ pub fn format_person(person: &Person) -> String {
         let bio = irc::unstyle_text(bio);
         let _ = write!(
             message,
-            " Bio:\x0f {}\x0310",
-            bio.truncate_with_suffix(250, "…")
+            " Bio:{}",
+            emphasized(format_args!(" {}", bio.truncate_with_suffix(250, "…")))
         );
     }
 
-    let _ = write!(message, " URL:\x0f https://imdb.com/name/{}", person.id);
+    let _ = write!(message, " URL:{RESET} https://imdb.com/name/{}", person.id);
 
     message
 }
@@ -130,10 +147,10 @@ pub fn format_person(person: &Person) -> String {
 fn write_years(message: &mut String, year: Option<i32>, end_year: Option<i32>) {
     let _ = match (year, end_year) {
         (Some(year), Some(end_year)) if end_year != year => {
-            write!(message, " (\x0f{year}\x0310–\x0f{end_year}\x0310)")
+            write!(message, " ({}–{})", emphasized(year), emphasized(end_year))
         }
-        (Some(year), _) => write!(message, " (\x0f{year}\x0310)"),
-        (None, Some(end_year)) => write!(message, " (?–\x0f{end_year}\x0310)"),
+        (Some(year), _) => write!(message, " ({})", emphasized(year)),
+        (None, Some(end_year)) => write!(message, " (?–{})", emphasized(end_year)),
         (None, None) => Ok(()),
     };
 }
@@ -141,9 +158,11 @@ fn write_years(message: &mut String, year: Option<i32>, end_year: Option<i32>) {
 /// Writes the lifespan of a person as `(b. 1956)`, `(1925–2012)` or `(d. 2012)`.
 fn write_life_years(message: &mut String, birth_year: Option<i32>, death_year: Option<i32>) {
     let _ = match (birth_year, death_year) {
-        (Some(birth), Some(death)) => write!(message, " (\x0f{birth}\x0310–\x0f{death}\x0310)"),
-        (Some(birth), None) => write!(message, " (\x0fb. {birth}\x0310)"),
-        (None, Some(death)) => write!(message, " (\x0fd. {death}\x0310)"),
+        (Some(birth), Some(death)) => {
+            write!(message, " ({}–{})", emphasized(birth), emphasized(death))
+        }
+        (Some(birth), None) => write!(message, " ({})", emphasized(format_args!("b. {birth}"))),
+        (None, Some(death)) => write!(message, " ({})", emphasized(format_args!("d. {death}"))),
         (None, None) => Ok(()),
     };
 }

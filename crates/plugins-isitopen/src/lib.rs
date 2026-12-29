@@ -14,12 +14,13 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use time::{OffsetDateTime, Time};
 use tracing::debug;
 
 use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{plain_reply, send_reply};
+use zeta_plugin::irc::{BOLD, plain_reply, send_reply};
 use zeta_plugin::{Chain, Client, Context, MessageEvent, ZetaError, plugin, resolve_secret};
 use zeta_utils::text;
 
@@ -136,16 +137,22 @@ impl IsItOpen {
         let name = &place.name;
         let now = place.local_now();
 
-        if place.is_always_open() {
-            format!("{nick}: \x02{name}\x02 har døgnåbent")
-        } else if place.is_open_now() {
-            place.opening_time(now).map_or_else(|| format!("{nick}: \x02{name}\x02 har allerede åbent"), |opening_time| format!(
-                    "{nick}: \x02{name}\x02 har allerede åbent - de åbnede kl. \x02{opening_time}\x02"
-                ))
-        } else if let Some(opening_time) = place.opening_time(now) {
-            format!("{nick}: \x02{name}\x02 åbner kl. \x02{opening_time}\x02")
-        } else {
-            format!("{nick}: pas - \x02{name}\x02 har ikke nogen åbningstid")
+        match opening_state(place) {
+            OpeningState::AlwaysOpen => always_open_reply(nick, name, ""),
+            OpeningState::OpenNow => place.opening_time(now).map_or_else(
+                || format!("{nick}: {BOLD}{name}{BOLD} har allerede åbent"),
+                |opening_time| {
+                    format!(
+                        "{nick}: {BOLD}{name}{BOLD} har allerede åbent - de åbnede kl. {BOLD}{opening_time}{BOLD}"
+                    )
+                },
+            ),
+            OpeningState::Closed => place.opening_time(now).map_or_else(
+                || format!("{nick}: pas - {BOLD}{name}{BOLD} har ikke nogen åbningstid"),
+                |opening_time| {
+                    format!("{nick}: {BOLD}{name}{BOLD} åbner kl. {BOLD}{opening_time}{BOLD}")
+                },
+            ),
         }
     }
 
@@ -153,31 +160,32 @@ impl IsItOpen {
         let name = &place.name;
         let now = place.local_now();
 
-        if place.is_always_open() {
-            format!("{nick}: \x02{name}\x02 har døgnåbent")
-        } else if place.is_open_now() {
-            let closing = place.closing_time_or_unknown(now);
-            let opening = place.opening_time_or_unknown(now);
-            format!(
-                "{nick}: \x02{name}\x02 lukker kl. \x02{closing}\x02 - de åbnede kl. \x02{opening}\x02"
-            )
-        } else {
-            let (open_time, close_time) = place.open_and_close_time(now);
+        match opening_state(place) {
+            OpeningState::AlwaysOpen => always_open_reply(nick, name, ""),
+            OpeningState::OpenNow => {
+                let closing = place.closing_time_or_unknown(now);
+                let opening = place.opening_time_or_unknown(now);
+                format!(
+                    "{nick}: {BOLD}{name}{BOLD} lukker kl. {BOLD}{closing}{BOLD} - de åbnede kl. {BOLD}{opening}{BOLD}"
+                )
+            }
+            OpeningState::Closed => {
+                let (open_time, close_time) = place.open_and_close_time(now);
 
-            if let (Some(open), Some(close)) = (open_time, close_time) {
-                let now_time = now.time();
-                let closing_str = format_time(close);
-                let opening_str = format_time(open);
+                if let (Some(open), Some(close)) = (open_time, close_time) {
+                    let closing_str = format_time(close);
 
-                if open >= now_time {
-                    format!(
-                        "{nick}: \x02{name}\x02 lukker kl. \x02{closing_str}\x02, men de har ikke åbent endnu - de åbner først kl. \x02{opening_str}\x02"
+                    opening_later_today(open, now).map_or_else(
+                        || format!("{nick}: {BOLD}{name}{BOLD} har lukket for resten af dagen"),
+                        |opening_str| {
+                            format!(
+                                "{nick}: {BOLD}{name}{BOLD} lukker kl. {BOLD}{closing_str}{BOLD}, men de har ikke åbent endnu - de åbner først kl. {BOLD}{opening_str}{BOLD}"
+                            )
+                        },
                     )
                 } else {
-                    format!("{nick}: \x02{name}\x02 har lukket for resten af dagen")
+                    format!("{nick}: pas - {BOLD}{name}{BOLD} har ikke nogen lukketid")
                 }
-            } else {
-                format!("{nick}: pas - \x02{name}\x02 har ikke nogen lukketid")
             }
         }
     }
@@ -186,27 +194,27 @@ impl IsItOpen {
         let name = &place.name;
         let now = place.local_now();
 
-        if place.is_always_open() {
-            format!("{nick}: ja, \x02{name}\x02 har døgnåbent")
-        } else if place.is_open_now() {
-            let opening = place.opening_time_or_unknown(now);
-            format!("{nick}: ja, \x02{name}\x02 åbnede kl. \x02{opening}\x02 i dag")
-        } else {
-            let (open_time, close_time) = place.open_and_close_time(now);
+        match opening_state(place) {
+            OpeningState::AlwaysOpen => always_open_reply(nick, name, "ja, "),
+            OpeningState::OpenNow => {
+                let opening = place.opening_time_or_unknown(now);
+                format!("{nick}: ja, {BOLD}{name}{BOLD} åbnede kl. {BOLD}{opening}{BOLD} i dag")
+            }
+            OpeningState::Closed => {
+                let (open_time, close_time) = place.open_and_close_time(now);
 
-            if let (Some(open), Some(_close)) = (open_time, close_time) {
-                let now_time = now.time();
-                let opening_str = format_time(open);
-
-                if open >= now_time {
-                    format!(
-                        "{nick}: nej, \x02{name}\x02 har lukket, men de åbner kl. \x02{opening_str}\x02"
+                if let (Some(open), Some(_close)) = (open_time, close_time) {
+                    opening_later_today(open, now).map_or_else(
+                        || format!("{nick}: nej, {BOLD}{name}{BOLD} har lukket for i dag"),
+                        |opening_str| {
+                            format!(
+                                "{nick}: nej, {BOLD}{name}{BOLD} har lukket, men de åbner kl. {BOLD}{opening_str}{BOLD}"
+                            )
+                        },
                     )
                 } else {
-                    format!("{nick}: nej, \x02{name}\x02 har lukket for i dag")
+                    format!("{nick}: pas - {BOLD}{name}{BOLD} har ikke nogen åben- og lukketid")
                 }
-            } else {
-                format!("{nick}: pas - \x02{name}\x02 har ikke nogen åben- og lukketid")
             }
         }
     }
@@ -215,31 +223,59 @@ impl IsItOpen {
         let name = &place.name;
         let now = place.local_now();
 
-        if place.is_always_open() {
-            format!("{nick}: nej, \x02{name}\x02 har døgnåbent")
-        } else if place.is_open_now() {
-            let opening = place.opening_time_or_unknown(now);
-            let closing = place.closing_time_or_unknown(now);
-            format!(
-                "{nick}: nej, \x02{name}\x02 åbnede kl. \x02{opening}\x02 og lukker kl. \x02{closing}\x02 i dag"
-            )
-        } else {
-            let (open_time, _close_time) = place.open_and_close_time(now);
+        match opening_state(place) {
+            OpeningState::AlwaysOpen => always_open_reply(nick, name, "nej, "),
+            OpeningState::OpenNow => {
+                let opening = place.opening_time_or_unknown(now);
+                let closing = place.closing_time_or_unknown(now);
+                format!(
+                    "{nick}: nej, {BOLD}{name}{BOLD} åbnede kl. {BOLD}{opening}{BOLD} og lukker kl. {BOLD}{closing}{BOLD} i dag"
+                )
+            }
+            OpeningState::Closed => {
+                let (open_time, _close_time) = place.open_and_close_time(now);
 
-            open_time.map_or_else(|| format!("{nick}: ja, \x02{name}\x02 har lukket for i dag"), |open| {
-                let now_time = now.time();
-                let opening_str = format_time(open);
-
-                if open >= now_time {
+                if let Some(open) = open_time
+                    && let Some(opening_str) = opening_later_today(open, now)
+                {
                     format!(
-                        "{nick}: ja, \x02{name}\x02 har lukket, men de åbner kl. \x02{opening_str}\x02"
+                        "{nick}: ja, {BOLD}{name}{BOLD} har lukket, men de åbner kl. {BOLD}{opening_str}{BOLD}"
                     )
                 } else {
-                    format!("{nick}: ja, \x02{name}\x02 har lukket for i dag")
+                    format!("{nick}: ja, {BOLD}{name}{BOLD} har lukket for i dag")
                 }
-            })
+            }
         }
     }
+}
+
+/// The opening state the formatters branch on, in priority order.
+#[derive(Clone, Copy, Debug)]
+enum OpeningState {
+    AlwaysOpen,
+    OpenNow,
+    Closed,
+}
+
+/// Classifies `place` as always open, open now, or closed.
+fn opening_state(place: &PlaceDetails) -> OpeningState {
+    if place.is_always_open() {
+        OpeningState::AlwaysOpen
+    } else if place.is_open_now() {
+        OpeningState::OpenNow
+    } else {
+        OpeningState::Closed
+    }
+}
+
+/// Returns the formatted opening time when `open` has not passed yet today.
+fn opening_later_today(open: Time, now: OffsetDateTime) -> Option<String> {
+    (open >= now.time()).then(|| format_time(open))
+}
+
+/// Formats the always-open reply with `verdict` between the nick and the place name.
+fn always_open_reply(nick: &str, name: &str, verdict: &str) -> String {
+    format!("{nick}: {verdict}{BOLD}{name}{BOLD} har døgnåbent")
 }
 
 /// Formats a failed place lookup.

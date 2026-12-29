@@ -19,7 +19,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Load`] if the URL could not be fetched.
+    /// Returns [`Error::Database`] if the URL could not be fetched.
     #[instrument_database(operation = "SELECT", collection = "unwall_urls")]
     pub(crate) async fn cached_url(&self, url: &str) -> Result<Option<CachedUrl>, Error> {
         trace!("loading the cached unwall URL from database");
@@ -40,7 +40,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Insert`] if the URL could not be inserted.
+    /// Returns [`Error::Database`] if the URL could not be inserted.
     #[instrument_database(operation = "INSERT", collection = "unwall_urls")]
     pub(crate) async fn insert_url(
         &self,
@@ -69,7 +69,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Insert`] if the fetch could not be inserted.
+    /// Returns [`Error::Database`] if the fetch could not be inserted.
     #[instrument_database(operation = "INSERT", collection = "unwall_fetches")]
     pub(crate) async fn record_fetch(&self, fetch: &NewFetch) -> Result<(), Error> {
         trace!(
@@ -78,7 +78,7 @@ impl UnwallRepository {
             "recording the unwall fetch in database"
         );
 
-        sqlx::query(
+        let query = sqlx::query(
             r"INSERT INTO unwall_fetches (
                 url, host, nickname, username, hostname, channel, network_id
             ) VALUES (
@@ -86,15 +86,15 @@ impl UnwallRepository {
             )",
         )
         .bind(&fetch.url)
-        .bind(&fetch.host)
-        .bind(&fetch.attribution.nickname)
-        .bind(&fetch.attribution.username)
-        .bind(&fetch.attribution.hostname)
-        .bind(&fetch.attribution.channel)
-        .bind(&fetch.network_id)
-        .execute(&self.db)
-        .await
-        .map_err(Error::insert)?;
+        .bind(&fetch.host);
+
+        fetch
+            .attribution
+            .bind_query(query)
+            .bind(&fetch.network_id)
+            .execute(&self.db)
+            .await
+            .map_err(Error::insert)?;
 
         Ok(())
     }
@@ -103,7 +103,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Load`] if the sites could not be fetched.
+    /// Returns [`Error::Database`] if the sites could not be fetched.
     #[instrument_database(operation = "SELECT", collection = "unwall_sites")]
     pub(crate) async fn sites(&self) -> Result<Vec<Site>, Error> {
         trace!("loading the unwalled sites from database");
@@ -122,7 +122,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Insert`] if the site could not be inserted.
+    /// Returns [`Error::Database`] if the site could not be inserted.
     #[instrument_database(operation = "INSERT", collection = "unwall_sites")]
     pub(crate) async fn insert_site(&self, host: &str, nickname: &str) -> Result<(), Error> {
         trace!(url.domain = %host, "adding the unwalled site to database");
@@ -145,7 +145,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Delete`] if the sites could not be deleted.
+    /// Returns [`Error::Database`] if the sites could not be deleted.
     #[instrument_database(operation = "DELETE", collection = "unwall_sites")]
     pub(crate) async fn delete_sites(&self, hosts: &[String]) -> Result<u64, Error> {
         trace!(
@@ -153,11 +153,8 @@ impl UnwallRepository {
             "removing the unwalled sites from database"
         );
 
-        sqlx::query("DELETE FROM unwall_sites WHERE host = ANY($1)")
-            .bind(hosts)
-            .execute(&self.db)
+        zeta_plugin::database::delete_by(&self.db, "unwall_sites", "host", hosts)
             .await
-            .map(|result| result.rows_affected())
             .map_err(Error::delete)
     }
 
@@ -165,7 +162,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Load`] if the statistics could not be queried.
+    /// Returns [`Error::Database`] if the statistics could not be queried.
     #[instrument_database(
         operation = "SELECT",
         collection = "unwall_urls",
@@ -209,7 +206,7 @@ impl UnwallRepository {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::Load`] if the statistics could not be queried.
+    /// Returns [`Error::Database`] if the statistics could not be queried.
     #[instrument_database(
         operation = "SELECT",
         collection = "unwall_urls",

@@ -7,6 +7,7 @@ use serde::de::DeserializeOwned;
 use tracing::Level;
 use zeta_utils::text::TruncatableExt;
 
+use crate::logging::log_at;
 use crate::response::LOGGED_BODY_LENGTH;
 
 /// The error returned when a JSON body fails to parse.
@@ -15,40 +16,18 @@ pub type Error = serde_path_to_error::Error<serde_json::Error>;
 /// Logs a failed JSON parse with the bounded body.
 ///
 /// Outlined and non-generic: [`from_str_with_level`] is instantiated once per response type, and
-/// this failure branch is identical for all of them. A tracing callsite needs a constant level,
-/// so the dynamic one is mapped to the matching macro.
+/// this failure branch is identical for all of them.
 #[cold]
 #[inline(never)]
 fn log_parse_failure(text: &str, error: &Error, level: Level) {
     let body = text.truncate_within(LOGGED_BODY_LENGTH, "…");
 
-    match level {
-        Level::ERROR => tracing::error!(
-            exception.message = %error,
-            http.response.body = %body,
-            "could not deserialize json response"
-        ),
-        Level::WARN => tracing::warn!(
-            exception.message = %error,
-            http.response.body = %body,
-            "could not deserialize json response"
-        ),
-        Level::INFO => tracing::info!(
-            exception.message = %error,
-            http.response.body = %body,
-            "could not deserialize json response"
-        ),
-        Level::DEBUG => tracing::debug!(
-            exception.message = %error,
-            http.response.body = %body,
-            "could not deserialize json response"
-        ),
-        _ => tracing::trace!(
-            exception.message = %error,
-            http.response.body = %body,
-            "could not deserialize json response"
-        ),
-    }
+    log_at!(
+        level,
+        exception.message = %error,
+        http.response.body = %body,
+        "could not deserialize json response"
+    );
 }
 
 /// Deserializes a value of type `T` from a JSON string.

@@ -4,6 +4,8 @@ use chrono::Days;
 use interim::{Dialect, parse_date_string};
 use sqlx::types::chrono::{DateTime, Local, Utc};
 
+use zeta_utils::text::strip_prefix_ignore_case;
+
 /// Errors that can occur while parsing the datetime of an alert.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum ParseTimeError {
@@ -77,18 +79,10 @@ pub(crate) fn parse_time(
 
 /// Strips leading `at` or `on` article from the datetime expression.
 fn strip_article(spec: &str) -> &str {
-    for article in ["at ", "on "] {
-        if spec.len() > article.len()
-            && spec
-                .get(..article.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(article))
-        {
-            // The article is ASCII, so the prefix ends at a character boundary.
-            return &spec[article.len()..];
-        }
-    }
-
-    spec
+    ["at ", "on "]
+        .into_iter()
+        .find_map(|article| strip_prefix_ignore_case(spec, article).filter(|rest| !rest.is_empty()))
+        .unwrap_or(spec)
 }
 
 /// Parses datetime expressions written time-first, e.g. `10:30 12/12/2032`, by swapping the two
@@ -243,6 +237,14 @@ mod tests {
         let time = parse_time("at 4:20", now).unwrap();
 
         assert!(time > now.with_timezone(&Utc));
+    }
+
+    #[test]
+    fn strips_leading_articles() {
+        assert_eq!(strip_article("at 4:20"), "4:20");
+        assert_eq!(strip_article("ON tomorrow"), "tomorrow");
+        assert_eq!(strip_article("tomorrow"), "tomorrow");
+        assert_eq!(strip_article("at "), "at ");
     }
 
     #[test]

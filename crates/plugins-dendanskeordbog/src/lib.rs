@@ -12,10 +12,11 @@ use std::fmt::Write;
 
 use dendanskeordbog::DictionaryDocument;
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
-use zeta_plugin::irc::{labeled_reply_prefix, plain_reply, send_lookup_reply, unstyle_text};
-use zeta_plugin::{Chain, Client, CommandEvent, Context, ZetaError, plugin};
+use zeta_plugin::irc::{
+    emphasized, labeled_reply_prefix, plain_reply, send_lookup_reply, unstyle_text,
+};
+use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
 
 /// Settings for the dendanskeordbog plugin, from its `[plugins.dendanskeordbog]` configuration
 /// section.
@@ -72,32 +73,47 @@ fn format_message(document: &DictionaryDocument, settings: &Settings) -> String 
     }
 
     let pos = unstyle_text(&entry.pos);
-    let _ = write!(message, " (\x0f{pos}\x0310)");
+    let _ = write!(message, " ({})", emphasized(&pos));
 
     if settings.show_morphology
         && let Some(inflection) = &entry.morphology
     {
-        let _ = write!(message, " Bøjning:\x0f {}\x0310", unstyle_text(inflection));
+        let inflection = unstyle_text(inflection);
+        let _ = write!(
+            message,
+            " Bøjning:{}",
+            emphasized(format_args!(" {inflection}"))
+        );
     }
 
     if settings.show_etymology
         && let Some(etymology) = &entry.etymology
     {
+        let etymology = unstyle_text(etymology);
         let _ = write!(
             message,
-            " Oprindelse:\x0f {}\x0310",
-            unstyle_text(etymology)
+            " Oprindelse:{}",
+            emphasized(format_args!(" {etymology}"))
         );
     }
 
     if let Some(definition) = &entry.definitions.first() {
         let description = unstyle_text(&definition.description);
-        let _ = write!(message, " Definition:\x0f {description}\x0310");
+        let _ = write!(
+            message,
+            " Definition:{}",
+            emphasized(format_args!(" {description}"))
+        );
 
         if settings.show_examples
             && let Some(example) = &definition.examples.first()
         {
-            let _ = write!(message, " Eksempel:\x0f {}\x0310", unstyle_text(example));
+            let example = unstyle_text(example);
+            let _ = write!(
+                message,
+                " Eksempel:{}",
+                emphasized(format_args!(" {example}"))
+            );
         }
     }
 
@@ -137,7 +153,14 @@ impl DenDanskeOrdbog {
             self.client.query(command.args()),
             |document| format_message(&document, &self.settings),
             |error| {
-                warn!(exception.message = %Chain(&error), "ddo lookup failed");
+                zeta_plugin::log_lookup_failure!(
+                    error,
+                    matches!(
+                        error,
+                        dendanskeordbog::Error::Request(_) | dendanskeordbog::Error::Status(_)
+                    ),
+                    "ddo lookup failed"
+                );
 
                 plain_reply(lookup_reply(&error))
             },

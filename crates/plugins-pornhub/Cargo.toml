@@ -20,5 +20,8 @@ zeta-plugin = { workspace = true, features = ["http"] }
 zeta-url = { workspace = true }
 zeta-utils = { workspace = true }
 
+[dev-dependencies]
+zeta-test-support = { workspace = true, features = ["context", "http"] }
+
 [lints]
 workspace = true

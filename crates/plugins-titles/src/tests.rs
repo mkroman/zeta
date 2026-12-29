@@ -12,9 +12,7 @@ use url::Url;
 use zeta_plugin::{CatalogEntry, PluginCatalog, UrlScope};
 use zeta_test_support::{assert_empty, settings_tests};
 
-use super::fetch::{
-    ends_with_ignore_ascii_case, is_binary_url, is_catalog_handled, is_ignored_host, should_ignore,
-};
+use super::fetch::{is_binary_url, is_catalog_handled, is_ignored_host, should_ignore};
 use super::*;
 
 /// Starts a minimal HTTP server that answers each request after `delay`, returning its
@@ -306,17 +304,6 @@ fn ignores_binary_urls() {
     assert!(!is_binary_url(
         &Url::parse("https://maero.dk/photo").unwrap()
     ));
-}
-
-#[test]
-fn compares_extension_suffixes_without_allocating() {
-    assert!(ends_with_ignore_ascii_case("photo.JPG", ".jpg"));
-    assert!(ends_with_ignore_ascii_case("photo.jpg", ".JPG"));
-    assert!(ends_with_ignore_ascii_case("archive.tar.gz", ".tar.gz"));
-    assert!(!ends_with_ignore_ascii_case("photo.jpeg", ".jpg"));
-    // A needle longer than the haystack never matches, and must not panic.
-    assert!(!ends_with_ignore_ascii_case("", ".jpg"));
-    assert!(!ends_with_ignore_ascii_case(".jp", ".jpg"));
 }
 
 settings_tests! {

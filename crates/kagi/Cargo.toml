@@ -33,7 +33,7 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
-zeta-http = { workspace = true, features = ["request"] }
+zeta-http = { workspace = true, features = ["http"] }
 zeta-utils = { workspace = true }
 
 [lints]

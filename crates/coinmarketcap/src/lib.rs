@@ -35,9 +35,10 @@ mod client;
 mod error;
 pub mod model;
 
-pub use client::{Client, ClientOptions};
+pub use client::Client;
 pub use error::Error;
 pub use model::{
     Coin, CoinQuery, DEFAULT_CURRENCY, Envelope, Fiat, FiatQuote, Listing, ListingQuote, QuoteData,
     Status,
 };
+pub use zeta_http::ClientOptions;

@@ -10,9 +10,6 @@ pub(crate) const ALERT: CommandSpec = CommandSpec::with_args::<Opts>(
     "Schedule an alert to be posted later, or list pending alerts",
 );
 
-/// The usage hint for the `.alert` command.
-pub(crate) const USAGE: &str = "Usage: .alert\x0f [-l] <message> <in|at> <datetime>";
-
 /// Schedule an alert to be posted later, or list pending alerts.
 #[derive(Parser, Debug)]
 pub(crate) struct Opts {
@@ -33,16 +30,12 @@ impl Opts {
 
 #[cfg(test)]
 mod tests {
-    use clap::CommandFactory;
-
     use super::*;
     use zeta_plugin::ArgsError;
 
     #[test]
     fn cli_definition_is_valid() {
-        // clap reports contradictory definitions through asserts; evaluating them here turns a
-        // bad definition into a test failure instead of a panic in debug builds.
-        Opts::command().debug_assert();
+        zeta_test_support::assert_cli_valid!(Opts);
     }
 
     #[test]

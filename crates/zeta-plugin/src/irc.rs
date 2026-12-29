@@ -25,9 +25,9 @@ pub use ::irc::error::Error as IrcError;
 
 pub use zeta_irc::{
     BOLD, COLOR, LABELED_PREFIX_BYTES, MAX_LISTING_LENGTH, PLAIN_REPLY_PREFIX, REPLY_MARKER, RESET,
-    append_entries_with_more, append_entries_within_budget, labeled_reply, labeled_reply_prefix,
-    labeled_reply_with_subject, plain_reply, strip_control_chars, strip_formatting,
-    strip_nick_prefix, unstyle_text, usage_line, write_labeled_reply_prefix,
+    append_entries_with_more, append_entries_within_budget, emphasized, labeled_reply,
+    labeled_reply_prefix, labeled_reply_with_subject, plain_reply, strip_control_chars,
+    strip_formatting, strip_nick_prefix, unstyle_text, usage_line, write_labeled_reply_prefix,
 };
 
 /// Sends each non-empty usage line as its own `PRIVMSG`.
@@ -76,6 +76,25 @@ pub fn parse_or_usage<T: Parser + 'static>(
     }
 }
 
+/// Parses the trailing arguments of `command` and replies with labeled usage lines on failure.
+///
+/// Equivalent to [`parse_or_usage`] with each usage line wrapped in [`labeled_reply`] under
+/// `label`.
+///
+/// Returns `Ok(None)` when the usage was replied to and the command should be abandoned.
+///
+/// # Errors
+///
+/// Returns any error produced while sending the usage lines.
+pub fn parse_or_usage_labeled<T: Parser + 'static>(
+    client: &Client,
+    command: &CommandEvent,
+    mode: ArgsMode,
+    label: &str,
+) -> Result<Option<T>, irc::error::Error> {
+    parse_or_usage(client, command, mode, |line| labeled_reply(label, line))
+}
+
 /// Sends `message` to `channel` as a single `PRIVMSG` through the client's [`Sender`].
 ///
 /// A thin wrapper over [`send_reply_via`] on [`Client::sender`], so both entry points share one
@@ -91,6 +110,27 @@ pub fn send_reply(
     message: String,
 ) -> Result<(), irc::error::Error> {
     send_reply_via(&client.sender(), channel, message)
+}
+
+/// Sends each line of `message` to `channel` as its own `PRIVMSG`.
+///
+/// IRC messages cannot contain line breaks, so a multi-line rendering is split on them and sent
+/// line by line, in order. Every entry of [`str::lines`] is sent, matching the per-plugin reply
+/// loops this replaces.
+///
+/// # Errors
+///
+/// Returns any error produced while sending a line.
+pub fn send_lines(
+    client: &Client,
+    channel: &str,
+    message: impl std::fmt::Display,
+) -> Result<(), irc::error::Error> {
+    for line in message.to_string().lines() {
+        send_reply(client, channel, line.to_owned())?;
+    }
+
+    Ok(())
 }
 
 /// Sends `message` to `channel` as a single `PRIVMSG` through `sender`, moving it into the
@@ -283,6 +323,77 @@ mod tests {
             ],
             "the line-break reply splits into two PRIVMSGs, all in send order"
         );
+    }
+
+    #[tokio::test]
+    async fn send_lines_is_accepted_by_the_mock_client() {
+        let client = mock_client().await;
+
+        send_lines(&client, "#test", "first\nsecond").expect("the mock client accepts the lines");
+        send_lines(&client, "#test", "a\r\nb\n").expect("CRLF and a trailing newline are accepted");
+        send_lines(&client, "#test", "trailing\n").expect("a trailing newline is accepted");
+    }
+
+    #[tokio::test]
+    async fn send_lines_splits_a_multi_line_message_on_a_socket() {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind the test listener");
+        let address = listener.local_addr().expect("the listener has an address");
+
+        let mut client = Client::from_config(irc::client::data::Config {
+            nickname: Some("zeta-test".to_owned()),
+            server: Some(address.ip().to_string()),
+            port: Some(address.port()),
+            use_tls: Some(false),
+            ..Default::default()
+        })
+        .await
+        .expect("the client connects to the test listener");
+
+        // Without the outgoing future being driven, the enqueued commands never reach the socket.
+        let outgoing = client.outgoing().expect("the outgoing future is available");
+        tokio::spawn(async move {
+            let _ = outgoing.await;
+        });
+
+        send_lines(&client, "#test", "a\r\nb\n").expect("the split reply sends");
+
+        let (socket, _) = listener.accept().await.expect("the client connects");
+        let mut reader = BufReader::new(socket);
+        let mut delivered = Vec::new();
+        for _ in 0..2 {
+            let mut line = String::new();
+            timeout(DELIVERY_TIMEOUT, reader.read_line(&mut line))
+                .await
+                .expect("every line reaches the socket in time")
+                .expect("every line reads as a line");
+            delivered.push(line);
+        }
+
+        assert_eq!(
+            delivered,
+            ["PRIVMSG #test a\r\n", "PRIVMSG #test b\r\n"],
+            "`.lines()` yields two lines for CRLF with a trailing newline, sent in order"
+        );
+    }
+
+    #[tokio::test]
+    async fn parse_or_usage_labeled_replies_with_labeled_usage_on_a_failed_parse() {
+        let client = mock_client().await;
+        let invalid = command("");
+
+        let result = parse_or_usage_labeled::<Opts>(&client, &invalid, ArgsMode::Shell, "Test")
+            .expect("the mock client accepts the messages");
+
+        assert!(result.is_none(), "a failed parse abandons the command");
+
+        let valid = command("zeta");
+        let parsed = parse_or_usage_labeled::<Opts>(&client, &valid, ArgsMode::Shell, "Test")
+            .expect("the mock client accepts a valid parse")
+            .expect("a valid parse returns the arguments");
+
+        assert_eq!(parsed.name, "zeta");
     }
 
     #[tokio::test]

@@ -9,7 +9,6 @@ use std::future::Future;
 use tracing::{debug, warn};
 use url::Url;
 
-use zeta_mirror::MediaId;
 use zeta_plugin::Client;
 use zeta_plugin::irc::{plain_reply, send_reply};
 use zeta_url::RedactedUrl;
@@ -152,16 +151,10 @@ impl Instagram {
             return Ok(());
         };
 
-        let Ok(media_id) = MediaId::parse(id) else {
-            warn!(media.id = %id, "ignoring mirror request with an unsafe id");
-
-            return Ok(());
-        };
-
         plugins_shared::mirror::ensure_mirrored_if_configured(
             Some(mirror),
             url,
-            &media_id,
+            id,
             channel,
             client,
         )

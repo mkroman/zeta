@@ -38,8 +38,9 @@ pub use command::{ArgsError, ArgsMode, CommandSpec};
 pub use config::HostConfig;
 pub use context::{Context, SharedState};
 pub use error::Error;
+/// Alias of [`Error`] for plugins that define their own `Error` type.
 pub use error::Error as ZetaError;
-pub use error::{BoxError, plugin_err, resolve_secret};
+pub use error::{BoxError, plugin_err, plugin_err_message, resolve_secret};
 pub use event::{
     CommandEvent, CtcpEvent, CtcpKind, Event, EventKind, JoinEvent, KickEvent, MessageEvent,
     MessagingOperation, NickEvent, PartEvent, QuitEvent, RawEvent, Sender, Subscriptions, UrlEvent,
@@ -61,7 +62,22 @@ pub use zeta_utils::error::Chain;
 // crates generally — can reference it as absolute `::zeta_plugin::…` paths without adding
 // dependencies of their own.
 pub use self::irc::{
-    LABELED_PREFIX_BYTES, labeled_reply, labeled_reply_with_subject, parse_or_usage, plain_reply,
-    send_lookup_reply, send_reply, send_reply_via, usage_line, write_labeled_reply_prefix,
+    LABELED_PREFIX_BYTES, emphasized, labeled_reply, labeled_reply_with_subject, parse_or_usage,
+    parse_or_usage_labeled, plain_reply, send_lines, send_lookup_reply, send_reply, send_reply_via,
+    usage_line, write_labeled_reply_prefix,
 };
 pub use ::irc::client::Client;
+
+// Lets macro expansions in this crate's own tests resolve the absolute `::zeta_plugin::…` paths
+// that consuming crates use. Its only user is `database/tests.rs`.
+#[cfg(all(test, feature = "database"))]
+extern crate self as zeta_plugin;
+
+/// Implementation details the exported macros resolve through `$crate`.
+///
+/// Kept public so the macros work from any crate in the workspace; not part of the supported
+/// API.
+#[doc(hidden)]
+pub mod __private {
+    pub use tracing;
+}

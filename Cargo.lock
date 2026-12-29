@@ -3014,6 +3014,7 @@ dependencies = [
  "clap",
  "coinmarketcap",
  "humantime-serde",
+ "plugins-shared",
  "serde",
  "strsim 0.11.1",
  "tokio",
@@ -3030,7 +3031,6 @@ version = "0.0.0"
 dependencies = [
  "dendanskeordbog",
  "serde",
- "tracing",
  "zeta-plugin",
  "zeta-test-support",
 ]
@@ -3041,6 +3041,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "hickory-resolver",
+ "plugins-shared",
  "serde",
  "thiserror 2.0.27",
  "tracing",
@@ -3089,6 +3090,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "hickory-resolver",
+ "plugins-shared",
  "serde",
  "thiserror 2.0.27",
  "tracing",
@@ -3235,6 +3237,7 @@ dependencies = [
  "tracing",
  "url",
  "zeta-plugin",
+ "zeta-test-support",
  "zeta-url",
  "zeta-utils",
 ]
@@ -3263,6 +3266,7 @@ dependencies = [
  "url",
  "zeta-http",
  "zeta-plugin",
+ "zeta-test-support",
  "zeta-url",
  "zeta-utils",
 ]
@@ -3273,9 +3277,11 @@ version = "0.0.0"
 dependencies = [
  "plugins-shared",
  "reddit",
+ "reqwest",
  "secrecy",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "thiserror 2.0.27",
  "tracing",
  "zeta-mirror",
@@ -3290,6 +3296,7 @@ version = "0.0.0"
 dependencies = [
  "coinmarketcap",
  "humantime-serde",
+ "plugins-shared",
  "rink-core",
  "serde",
  "tokio",
@@ -3321,6 +3328,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "zeta-mirror",
  "zeta-plugin",
@@ -3435,6 +3443,7 @@ dependencies = [
  "tracing",
  "zeta-http",
  "zeta-plugin",
+ "zeta-test-support",
  "zeta-url",
  "zeta-utils",
 ]
@@ -6103,6 +6112,7 @@ dependencies = [
  "thiserror 2.0.27",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
  "wildmatch",
  "zeta-http",

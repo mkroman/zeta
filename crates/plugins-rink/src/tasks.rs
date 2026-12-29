@@ -6,10 +6,7 @@
 
 use std::sync::Arc;
 
-use tokio::time::MissedTickBehavior;
-use tracing::{Instrument, debug, warn};
-
-use zeta_plugin::Chain;
+use tracing::warn;
 
 use super::Rink;
 use super::actor::Handle;
@@ -39,47 +36,22 @@ impl Rink {
         let (currency, url) = (Arc::clone(&self.currency), self.currency_url.clone());
         let (cmc, crypto_enabled) = (self.cmc.clone(), self.crypto_enabled);
 
-        self.refresh_task = Some(tokio::spawn(async move {
-            tracing::info_span!("currency.refresh.start").in_scope(|| {
-                debug!("starting currency refresh task");
-            });
-
-            let mut interval = tokio::time::interval(CURRENCY_CHECK_INTERVAL);
-            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
-            loop {
-                interval.tick().await;
-
-                async {
-                    let refreshed = currency
-                        .refresh(|| {
-                            refresh_data(
-                                &client,
-                                &currency,
-                                cmc.as_deref(),
-                                crypto_enabled,
-                                &url,
-                                &actor,
-                            )
-                        })
-                        .await;
-
-                    if let Err(error) = refreshed {
-                        warn!(
-                            exception.message = %Chain(&error),
-                            "could not refresh currency data"
-                        );
-                    }
-                }
-                // The target stays under `zeta`: the tick parents the HTTP calls, and a plugin
-                // log filter must not leave them as trace roots of their own.
-                .instrument(tracing::info_span!(
-                    target: "zeta.plugins",
-                    "currency.refresh"
-                ))
-                .await;
-            }
-        }));
+        self.refresh_task = Some(plugins_shared::spawn_ttl_refresh!(
+            currency,
+            CURRENCY_CHECK_INTERVAL,
+            "currency.refresh.start",
+            "starting currency refresh task",
+            "currency.refresh",
+            "could not refresh currency data",
+            || refresh_data(
+                &client,
+                &currency,
+                cmc.as_deref(),
+                crypto_enabled,
+                &url,
+                &actor,
+            ),
+        ));
     }
 
     /// Fetches and loads currency data when a refetch can still change the outcome.
@@ -123,12 +95,7 @@ impl Rink {
             }
         };
 
-        if let Err(error) = refreshed {
-            warn!(
-                exception.message = %Chain(&error),
-                "could not refresh currency data"
-            );
-        }
+        plugins_shared::refresh_or_warn!(refreshed, "could not refresh currency data");
     }
 
     /// Returns whether a requested cryptocurrency table is absent from the cached dataset.

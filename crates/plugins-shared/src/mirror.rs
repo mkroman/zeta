@@ -55,19 +55,29 @@ impl MirrorSettings {
 /// mirror configured.
 ///
 /// Without a configured mirror this is a no-op, leaving the plugin to its non-mirroring
-/// behavior. If the media has already been mirrored, the existing link is sent immediately;
-/// otherwise the download and upload happen in a background task that replies with the link once
-/// it is ready. A failed mirror check is logged and leaves the channel without a reply, and so is
-/// a failed send in either reply path. The channel is shared as an `Arc<str>` because the reply
-/// callback outlives this call.
+/// behavior. `id` is the raw media id, parsed as a [`MediaId`] here: an unsafe id is logged and
+/// ignored without mirroring. If the media has already been mirrored, the existing link is sent
+/// immediately; otherwise the download and upload happen in a background task that replies with
+/// the link once it is ready. A failed mirror check is logged and leaves the channel without a
+/// reply, and so is a failed send in either reply path. The channel is shared as an `Arc<str>`
+/// because the reply callback outlives this call.
+///
+/// Tracing events emit under the `plugins_shared::*` target, covered by the default
+/// `plugins=info` filter; use `plugins_shared=debug` for per-operation detail.
 pub async fn ensure_mirrored_if_configured(
     mirror: Option<&MirrorHandle>,
     url: &str,
-    id: &MediaId,
+    id: &str,
     channel: &str,
     client: &Client,
 ) {
     let Some(mirror) = mirror else {
+        return;
+    };
+
+    let Ok(media_id) = MediaId::parse(id) else {
+        warn!(media.id = %id, "ignoring mirror request with an unsafe id");
+
         return;
     };
 
@@ -78,15 +88,21 @@ pub async fn ensure_mirrored_if_configured(
         let channel = Arc::clone(&channel);
         move |link: String| {
             if let Err(error) = send_reply_via(&sender, &channel, plain_reply(link)) {
-                warn!(exception.message = %error, "could not send the mirrored link");
+                warn!(
+                    exception.message = %Chain(&error),
+                    "could not send the mirrored link"
+                );
             }
         }
     };
 
-    match mirror.ensure_mirrored(url, id, on_mirrored).await {
+    match mirror.ensure_mirrored(url, &media_id, on_mirrored).await {
         Ok(Some(link)) => {
             if let Err(error) = send_reply(client, &channel, plain_reply(&link)) {
-                warn!(exception.message = %error, "could not send the mirrored link");
+                warn!(
+                    exception.message = %Chain(&error),
+                    "could not send the mirrored link"
+                );
             }
         }
         Ok(None) => {}

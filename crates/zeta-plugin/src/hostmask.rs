@@ -53,7 +53,7 @@ impl Hostmasks {
         let needed = sender.nick.len() + sender.username.len() + sender.hostname.len() + 2;
 
         if needed > Self::HOSTMASK_CAPACITY {
-            let hostmask = format!("{}!{}@{}", sender.nick, sender.username, sender.hostname);
+            let hostmask = format_mask(sender);
 
             return self.0.iter().any(|pattern| pattern.matches(&hostmask));
         }
@@ -74,7 +74,7 @@ impl Hostmasks {
         // The components are `&str`s concatenated on code-point boundaries, so the result is
         // valid UTF-8 by construction; the fallback keeps the function total anyway.
         let Ok(hostmask) = std::str::from_utf8(&buffer[..needed]) else {
-            let hostmask = format!("{}!{}@{}", sender.nick, sender.username, sender.hostname);
+            let hostmask = format_mask(sender);
 
             return self.0.iter().any(|pattern| pattern.matches(&hostmask));
         };
@@ -87,6 +87,11 @@ impl Hostmasks {
     /// RFC 2812 caps a nickname at 32 bytes and common ircds a hostname at 64, so every mask a
     /// server sends fits; a longer one falls back to `format!`.
     const HOSTMASK_CAPACITY: usize = 128;
+}
+
+/// Formats `sender` as a `nick!user@host` mask on the allocating fallback path.
+fn format_mask(sender: Sender<'_>) -> String {
+    format!("{}!{}@{}", sender.nick, sender.username, sender.hostname)
 }
 
 #[cfg(test)]

@@ -2,7 +2,8 @@
 //!
 //! A reply opens with a teal `>` marker (mIRC color 10) and may carry a bold label naming the
 //! source; the message body follows in the reply color, with values emphasized by switching to
-//! the default color. The constants and writers here spell out those exact byte sequences.
+//! the default color — [`emphasized`] formats such a value. The constants and writers here spell
+//! out those exact byte sequences.
 
 use std::fmt;
 use std::fmt::Write as _;
@@ -62,6 +63,28 @@ fn write_display(reply: &mut String, message: &dyn fmt::Display) {
     write!(reply, "{message}").expect(
         "a formatting trait implementation returned an error when the underlying stream did not",
     );
+}
+
+/// A value formatted by [`emphasized`]: resets to the default color, writes the value, then
+/// returns to the reply color.
+struct Emphasized<T>(T);
+
+impl<T: fmt::Display> fmt::Display for Emphasized<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(RESET)?;
+        fmt::Display::fmt(&self.0, f)?;
+        f.write_str(COLOR)
+    }
+}
+
+/// Emphasizes `value` by switching to the default color and back to the reply color.
+///
+/// In a reply, the value is reset to the default color and followed by [`COLOR`], e.g.
+/// `\x0fvalue\x0310`.
+#[inline]
+#[must_use]
+pub fn emphasized(value: impl fmt::Display) -> impl fmt::Display {
+    Emphasized(value)
 }
 
 /// Formats `message` as a reply labeled `label`.
@@ -216,6 +239,13 @@ mod tests {
             labeled_reply_with_subject("GeoIP", "203.0.113.1", "hello"),
             "\x0310>\x0f\x02 GeoIP\x02\x0310 (\x0f203.0.113.1\x0310): hello"
         );
+    }
+
+    #[test]
+    fn emphasized_surrounds_the_value_with_the_default_and_reply_colors() {
+        assert_eq!(emphasized("value").to_string(), "\x0fvalue\x0310");
+        assert_eq!(emphasized(42).to_string(), "\x0f42\x0310");
+        assert_eq!(emphasized("").to_string(), "\x0f\x0310");
     }
 
     #[test]

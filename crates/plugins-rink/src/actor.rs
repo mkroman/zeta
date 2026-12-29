@@ -11,7 +11,7 @@ use rink_core::output::QueryError;
 use tokio::sync::{mpsc, oneshot};
 
 use zeta_plugin::irc::plain_reply;
-use zeta_plugin::{ZetaError, plugin_err};
+use zeta_plugin::{ZetaError, plugin_err_message};
 
 use super::currency::CurrencyData;
 use super::render::{error_message, render_reply};
@@ -114,7 +114,7 @@ impl Handle {
 
 /// Returns the error reported when the actor task is gone.
 fn actor_stopped() -> ZetaError {
-    plugin_err(std::io::Error::other("the rink actor has stopped"))
+    plugin_err_message("the rink actor has stopped")
 }
 
 /// Runs the actor loop until every handle is dropped.

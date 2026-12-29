@@ -32,16 +32,17 @@ mod model;
 mod repository;
 mod service;
 #[cfg(test)]
+mod test_support;
+#[cfg(test)]
 mod tests;
 
 pub use error::Error;
 pub use model::{Criteria, Filter, NewFilter};
 pub use service::FilterService;
 
-use std::fmt;
 use std::sync::Arc;
 
-use zeta_plugin::irc::{labeled_reply, parse_or_usage, send_reply};
+use zeta_plugin::irc::{labeled_reply, parse_or_usage_labeled, send_reply};
 use zeta_plugin::{
     ArgsMode, Client, CommandEvent, CommandSpec, Context, FilterHandle, Hostmasks, Sender,
     Subscriptions, ZetaError, plugin, plugin_err,
@@ -57,23 +58,13 @@ const FILTER: CommandSpec =
 ///
 /// Manages the database-backed URL and sender filters and publishes the filter service for the
 /// URL-handling plugins to consult.
+#[derive(Debug)]
 pub struct FilterPlugin {
     /// The filter service, also published for other plugins to use.
     service: Arc<FilterService>,
     /// The compiled admin hostmasks; senders whose `nick!user@host` matches one of them are
     /// authorized to manage filters.
     admins: Hostmasks,
-}
-
-// Manual implementation: the service is summarized by its own redacted view and the admin
-// matcher by its compiled patterns.
-impl fmt::Debug for FilterPlugin {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("FilterPlugin")
-            .field("service", &self.service)
-            .field("admins", &self.admins)
-            .finish_non_exhaustive()
-    }
 }
 
 /// The reply sent to senders that are not authorized to manage filters.
@@ -132,9 +123,8 @@ impl FilterPlugin {
             return Ok(());
         }
 
-        let Some(opts) = parse_or_usage::<Opts>(client, command, ArgsMode::Words, |line| {
-            labeled_reply("Filter", line)
-        })?
+        let Some(opts) =
+            parse_or_usage_labeled::<Opts>(client, command, ArgsMode::Words, "Filter")?
         else {
             return Ok(());
         };

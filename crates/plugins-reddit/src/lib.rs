@@ -10,9 +10,9 @@
 use reddit::{Error as RedditError, Link, Submission, Subreddit, URL_HOSTS};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
-use tracing::{debug, warn};
+use tracing::warn;
 
-use zeta_mirror::{MediaId, MirrorHandle};
+use zeta_mirror::MirrorHandle;
 use zeta_plugin::irc;
 use zeta_plugin::irc::{IrcError, labeled_reply, plain_reply, send_reply};
 use zeta_plugin::{
@@ -118,7 +118,11 @@ impl Reddit {
                         .await?;
                 }
                 Err(err) => {
-                    log_lookup_failure("could not resolve the reddit video link", &err);
+                    zeta_plugin::log_lookup_failure!(
+                        err,
+                        is_expected_miss(&err),
+                        "could not resolve the reddit video link"
+                    );
 
                     send_reply(client, channel, plain_reply(video_reply(&err)))?;
                 }
@@ -129,7 +133,11 @@ impl Reddit {
                         .await?;
                 }
                 Err(err) => {
-                    log_lookup_failure("could not resolve the reddit image link", &err);
+                    zeta_plugin::log_lookup_failure!(
+                        err,
+                        is_expected_miss(&err),
+                        "could not resolve the reddit image link"
+                    );
 
                     send_reply(client, channel, plain_reply(image_reply(&err)))?;
                 }
@@ -155,7 +163,11 @@ impl Reddit {
                         send_reply(client, channel, format_subreddit(&subreddit))?;
                     }
                     Err(err) => {
-                        log_lookup_failure("could not fetch the reddit subreddit details", &err);
+                        zeta_plugin::log_lookup_failure!(
+                            err,
+                            is_expected_miss(&err),
+                            "could not fetch the reddit subreddit details"
+                        );
 
                         send_reply(client, channel, plain_reply(subreddit_reply(&err)))?;
                     }
@@ -184,7 +196,11 @@ impl Reddit {
                 }
             }
             Err(err) => {
-                log_lookup_failure("could not resolve the reddit shortened link", &err);
+                zeta_plugin::log_lookup_failure!(
+                    err,
+                    is_expected_miss(&err),
+                    "could not resolve the reddit shortened link"
+                );
 
                 send_reply(client, channel, plain_reply(short_link_reply(&err)))?;
             }
@@ -206,7 +222,11 @@ impl Reddit {
                     .await?;
             }
             Err(err) => {
-                log_lookup_failure("could not fetch the reddit submission details", &err);
+                zeta_plugin::log_lookup_failure!(
+                    err,
+                    is_expected_miss(&err),
+                    "could not fetch the reddit submission details"
+                );
 
                 send_reply(client, channel, plain_reply(submission_reply(&err)))?;
             }
@@ -234,16 +254,10 @@ impl Reddit {
         if let Some(url) = submission.video_url()
             && let Some(mirror) = self.mirror.as_ref()
         {
-            let Ok(media_id) = MediaId::parse(id) else {
-                warn!(media.id = %id, "ignoring mirror request with an unsafe id");
-
-                return Ok(());
-            };
-
             plugins_shared::mirror::ensure_mirrored_if_configured(
                 Some(mirror),
                 url,
-                &media_id,
+                id,
                 channel,
                 client,
             )
@@ -254,8 +268,8 @@ impl Reddit {
     }
 }
 
-/// Returns whether the error is an expected user-input or domain miss rather than an
-/// unexpected failure.
+/// Returns whether the error is expected: a user-input or domain miss, or an API or transport
+/// failure that an inner layer already logged. Unexpected failures stay at warn.
 const fn is_expected_miss(error: &RedditError) -> bool {
     matches!(
         error,
@@ -266,16 +280,12 @@ const fn is_expected_miss(error: &RedditError) -> bool {
             | RedditError::InvalidUsername
             | RedditError::InvalidImagePath
             | RedditError::RedirectRedditLink
+            | RedditError::Reqwest(_)
+            | RedditError::Http(_)
+            | RedditError::Auth(_)
+            | RedditError::DeserializeSubmission(_)
+            | RedditError::DeserializeSubreddit(_)
     )
-}
-
-/// Logs a failed lookup once at the level matching its expectedness, alongside `Chain` detail.
-fn log_lookup_failure(context: &'static str, error: &RedditError) {
-    if is_expected_miss(error) {
-        debug!(exception.message = %Chain(error), "{context}");
-    } else {
-        warn!(exception.message = %Chain(error), "{context}");
-    }
 }
 
 /// Formats a failed submission lookup.
@@ -516,7 +526,46 @@ mod tests {
             assert!(is_expected_miss(&error), "{error:?} is an expected miss");
         }
 
-        assert!(!is_expected_miss(&RedditError::InvalidResponse));
+        // Failures already logged by the client or the HTTP layer stay at debug.
+        let auth: RedditError = zeta_test_support::api_error();
+        assert!(is_expected_miss(&auth), "{auth:?} is an expected miss");
+
+        let request =
+            RedditError::Reqwest(zeta_test_support::request_error::<reddit::RequestError>());
+        assert!(
+            is_expected_miss(&request),
+            "{request:?} is an expected miss"
+        );
+
+        let http = RedditError::Http(reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(is_expected_miss(&http), "{http:?} is an expected miss");
+
+        let mut deserializer = serde_json::Deserializer::from_str("{");
+        let parse_error =
+            serde_path_to_error::deserialize::<_, serde_json::Value>(&mut deserializer)
+                .expect_err("truncated json is not valid");
+        let deserialize_submission = RedditError::DeserializeSubmission(parse_error);
+        assert!(
+            is_expected_miss(&deserialize_submission),
+            "{deserialize_submission:?} is an expected miss"
+        );
+
+        let mut deserializer = serde_json::Deserializer::from_str("{");
+        let parse_error =
+            serde_path_to_error::deserialize::<_, serde_json::Value>(&mut deserializer)
+                .expect_err("truncated json is not valid");
+        let deserialize_subreddit = RedditError::DeserializeSubreddit(parse_error);
+        assert!(
+            is_expected_miss(&deserialize_subreddit),
+            "{deserialize_subreddit:?} is an expected miss"
+        );
+
+        for error in [
+            RedditError::InvalidResponse,
+            RedditError::BuildClient(zeta_test_support::request_error()),
+        ] {
+            assert!(!is_expected_miss(&error), "{error:?} should stay at warn");
+        }
     }
 
     #[test]

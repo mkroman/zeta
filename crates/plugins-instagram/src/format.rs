@@ -6,7 +6,7 @@
 
 use std::fmt::Write;
 
-use zeta_plugin::irc;
+use zeta_plugin::irc::{self, RESET};
 use zeta_utils::text::TruncatableExt;
 
 use crate::meta::MediaDetails;
@@ -26,7 +26,7 @@ pub(crate) fn format_summary(
         .filter(|caption| !caption.is_empty())
     {
         let truncated = caption.truncate_with_suffix(caption_length, "…");
-        let _ = write!(buf, "“\x0f{}\x0310” ", truncated.trim());
+        let _ = write!(buf, "“{}” ", irc::emphasized(truncated.trim()));
     }
 
     if let Some(author) = details
@@ -36,9 +36,9 @@ pub(crate) fn format_summary(
         .filter(|author| !author.is_empty())
     {
         if buf.is_empty() {
-            let _ = write!(buf, "Instagram {kind} by\x0f {author}");
+            let _ = write!(buf, "Instagram {kind} by{RESET} {author}");
         } else {
-            let _ = write!(buf, "is an Instagram {kind} by\x0f {author}");
+            let _ = write!(buf, "is an Instagram {kind} by{RESET} {author}");
         }
     } else if !buf.is_empty() {
         let _ = write!(buf, "is an Instagram {kind}");

@@ -48,7 +48,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use zeta_plugin::irc::{labeled_reply, parse_or_usage};
+use zeta_plugin::irc::parse_or_usage_labeled;
 use zeta_plugin::{
     ArgsMode, Client, CommandEvent, Context, Hostmasks, Subscriptions, UrlEvent, ZetaError, plugin,
     plugin_err,
@@ -158,9 +158,7 @@ impl Unwall {
             return Ok(());
         };
 
-        let Some(opts) = parse_or_usage::<Opts>(client, command, ArgsMode::Words, |line| {
-            labeled_reply(NAME, line)
-        })?
+        let Some(opts) = parse_or_usage_labeled::<Opts>(client, command, ArgsMode::Words, NAME)?
         else {
             return Ok(());
         };

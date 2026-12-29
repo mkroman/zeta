@@ -6,17 +6,14 @@
 //!
 //! The plugin has no settings.
 
-use std::fmt;
-
 use serde::Deserialize;
 use tracing::{debug, warn};
 use url::Url;
 
 use zeta_http as http;
-use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{plain_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin};
+use zeta_plugin::irc::{emphasized, plain_reply, send_reply};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin};
 use zeta_utils::text::{format_number, pluralize_noun};
 
 /// The hostname for PornHub URLs.
@@ -25,16 +22,10 @@ const PORNHUB_HOST: &str = "www.pornhub.com";
 const ERROR_CODE_NOT_FOUND: &str = "1002";
 
 /// Plugin for handling PornHub video URLs and fetching video metadata.
+#[derive(Debug)]
 pub struct PornHub {
     /// The inner HTTP client.
-    client: reqwest::Client,
-}
-
-// Manual implementation: the HTTP client is opaque and carries no printable plugin state.
-impl fmt::Debug for PornHub {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PornHub").finish_non_exhaustive()
-    }
+    client: http::HttpClient,
 }
 
 /// Errors that can occur when interacting with the PornHub API.
@@ -149,9 +140,9 @@ pub struct Category {
 impl PornHub {
     /// Creates a new instance of the PornHub plugin.
     fn new(ctx: &Context) -> Result<Self, ZetaError> {
-        let client = ctx.http().clone();
-
-        Ok(Self { client })
+        Ok(Self {
+            client: ctx.http().clone().into(),
+        })
     }
 
     /// Processes incoming PornHub URLs.
@@ -163,14 +154,11 @@ impl PornHub {
         url: &UrlEvent,
     ) -> Result<(), ZetaError> {
         if let Err(error) = self.process_url(url.url(), url.channel(), client).await {
-            match &error {
-                Error::NotFound => {
-                    debug!(exception.message = %Chain(&error), "could not process url");
-                }
-                Error::Api(_) | Error::InvalidResponse => {
-                    warn!(exception.message = %Chain(&error), "could not process url");
-                }
-            }
+            zeta_plugin::log_lookup_failure!(
+                error,
+                matches!(error, Error::NotFound | Error::Api(_)),
+                "could not process url"
+            );
         }
 
         Ok(())
@@ -220,12 +208,13 @@ impl PornHub {
 
     /// Formats a message about the video.
     fn format_video_message(video: &Video) -> String {
-        let title = irc::unstyle_text(&video.title);
         let views = format_number(video.views);
         let view_noun = pluralize_noun(video.views, "view");
 
         plain_reply(format_args!(
-            "“\x0f{title}\x0310” is a PornHub video with\x0f {views}\x0310 {view_noun}"
+            "“{}” is a PornHub video with{} {view_noun}",
+            emphasized(irc::unstyle_text(&video.title)),
+            emphasized(format_args!(" {views}"))
         ))
     }
 }
@@ -242,24 +231,12 @@ pub fn is_pornhub_video_url(url: &Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Builds an API failure whose body must never reach a log line or a reply.
-    fn api_error() -> Error {
-        Error::Api(http::ApiError::Status {
-            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            body: "secret body".to_owned(),
-        })
-    }
+    use zeta_test_support::{assert_reply_grade, status_error};
 
     #[test]
     fn api_failures_display_a_reply_grade_sentence() {
-        let error = api_error();
+        let error = status_error::<Error>();
 
-        assert_eq!(error.to_string(), "the pornhub request failed");
-        assert!(!error.to_string().contains("secret body"));
-        assert!(
-            std::error::Error::source(&error).is_some(),
-            "the api failure stays in the source chain"
-        );
+        assert_reply_grade(&error, "the pornhub request failed", "secret body");
     }
 }

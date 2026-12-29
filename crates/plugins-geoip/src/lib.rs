@@ -19,13 +19,13 @@ use hickory_resolver::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use tracing::{Instrument, debug, warn};
+use tracing::{debug, warn};
 use url::Host;
 
 use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_plugin::irc::{
-    COLOR, RESET, labeled_reply, labeled_reply_with_subject, send_reply, unstyle_text,
+    COLOR, RESET, labeled_reply, labeled_reply_with_subject, send_lines, send_reply, unstyle_text,
 };
 use zeta_plugin::{Chain, Client, Context, ZetaError, plugin, plugin_err, resolve_secret};
 
@@ -150,9 +150,7 @@ impl GeoIp {
     ) -> Result<(), ZetaError> {
         match self.resolve(&opts.name).await {
             Ok(info) => {
-                for line in reply(&info).lines() {
-                    send_reply(client, channel, line.to_owned())?;
-                }
+                send_lines(client, channel, reply(&info))?;
             }
             Err(err) => {
                 warn!(
@@ -254,32 +252,15 @@ impl GeoIp {
             LookupInput::Domain(domain) => domain,
         };
 
-        // `dns.question.name` is the OpenTelemetry convention for the name a DNS query asks
-        // for: https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
-        debug!(dns.question.name = %domain, "resolving domain");
-
-        let span = tracing::info_span!("dns.lookup", dns.question.name = %domain);
-
-        let lookup = self
-            .resolver
-            .lookup_ip(domain)
-            .instrument(span)
+        let lookup = self.resolver.lookup_ip(domain.as_str());
+        let lookup = plugins_shared::dns::lookup(domain.as_str(), "resolving domain", lookup)
             .await
             .map_err(Error::Resolve)?;
 
-        // `dns.answers` is the OpenTelemetry convention for the addresses a lookup resolved to:
-        // https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
-        // The string array is built only when debug logging is on: the collection itself would
-        // run for every lookup even when the event is filtered out.
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let addresses: Vec<String> = lookup.iter().map(|ip| ip.to_string()).collect();
-
-            if !addresses.is_empty() {
-                // The answers are a string array per convention; tracing macros have no array
-                // value type, so they go through Debug as a single string.
-                debug!(dns.answers = ?addresses, "resolved domain");
-            }
-        }
+        plugins_shared::dns::log_answers(
+            || lookup.iter().map(|ip| ip.to_string()).collect(),
+            "resolved domain",
+        );
 
         lookup
             .iter()
@@ -312,7 +293,7 @@ impl GeoIp {
             .inspect_err(|error| {
                 debug!(
                     geoip.lookup.name = %name,
-                    exception.message = %error,
+                    exception.message = %Chain(error),
                     "error when querying for geoip"
                 );
             })?;
@@ -326,6 +307,7 @@ impl GeoIp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zeta_plugin::irc::{BOLD, REPLY_MARKER};
     use zeta_test_support::settings_tests;
 
     settings_tests! {
@@ -430,7 +412,7 @@ mod tests {
         assert_eq!(
             reply(&info),
             format!(
-                "\x0310>\x0f\x02 GeoIP\x02\x0310 ({RESET}203.0.113.1{COLOR}): \
+                "{REPLY_MARKER}{RESET}{BOLD} GeoIP{BOLD}{COLOR} ({RESET}203.0.113.1{COLOR}): \
                  AS:{RESET} Cloudflare{COLOR} ASN:{RESET} 13335{COLOR} \
                  Country:{RESET} Denmark{COLOR}"
             )

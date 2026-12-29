@@ -11,7 +11,7 @@ use std::time::Duration;
 use rink_core::{Context as RinkContext, Value};
 use tracing::debug;
 
-use zeta_plugin::{Chain, ZetaError, plugin_err};
+use zeta_plugin::{Chain, ZetaError, plugin_err, plugin_err_message};
 
 use super::actor::Handle;
 use coinmarketcap::Client as CmcClient;
@@ -242,15 +242,14 @@ pub(crate) fn build_context(
     data: Option<&CurrencyData>,
     previous: Option<Value>,
 ) -> Result<RinkContext, ZetaError> {
-    let mut ctx =
-        rink_core::simple_context().map_err(|error| plugin_err(std::io::Error::other(error)))?;
+    let mut ctx = rink_core::simple_context().map_err(plugin_err_message)?;
     ctx.save_previous_result = true;
     ctx.previous_result = previous;
 
     let currency_units = rink_core::CURRENCY_FILE.expect("bundle-files feature to be enabled");
     let fiat = data.map(|data| data.fiat.as_str());
     ctx.load_currency(fiat, currency_units)
-        .map_err(|error| plugin_err(std::io::Error::other(error)))?;
+        .map_err(plugin_err_message)?;
 
     if let Some(listings) = data.and_then(|data| data.crypto.as_ref()) {
         let text = synthesize_crypto_units(&ctx, listings);
@@ -266,7 +265,7 @@ pub(crate) fn build_context(
     }
 
     ctx.load_definitions(EXTRA_UNITS)
-        .map_err(|error| plugin_err(std::io::Error::other(error)))?;
+        .map_err(plugin_err_message)?;
 
     Ok(ctx)
 }

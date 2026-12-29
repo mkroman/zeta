@@ -46,43 +46,31 @@ impl TokenCache {
     /// Creates an empty cache.
     #[must_use]
     pub const fn new() -> Self {
-        // The cache-wide TTL is unused: every token carries its own lifetime, which `get`
-        // supplies through `TtlCache::get_or_refresh_with`.
+        // The cache-wide TTL is unused: every token carries its own lifetime, which
+        // `get_shared` supplies through `TtlCache::get_or_refresh_with`.
         Self {
             token: TtlCache::new(Duration::ZERO),
         }
     }
 
-    /// Returns a valid access token, requesting a new one through `refresh` when the cached
-    /// token is missing or within `EXPIRY_BUFFER` of expiring.
+    /// Returns a valid access token as a shared string, requesting a new one through `refresh`
+    /// when the cached token is missing or within `EXPIRY_BUFFER` of expiring.
     ///
     /// `refresh` should perform the client-credentials grant request and return the token
     /// endpoint's response; the token is cached for its `expires_in` lifetime minus the expiry
     /// buffer. Concurrent misses request one token: the refresh is single-flight, and the tasks
-    /// that wait for it pick up the token the first refresh produced.
+    /// that wait for it pick up the token the first refresh produced. The cached allocation is
+    /// handed out to every caller instead of copying the token for each request.
     ///
     /// # Errors
     ///
     /// Returns the error produced by `refresh` if it fails to obtain a new token.
-    pub async fn get<E, F, R>(&self, refresh: R) -> Result<String, E>
-    where
-        R: FnOnce() -> F + Send,
-        F: Future<Output = Result<TokenResponse, E>> + Send,
-    {
-        self.get_shared(refresh)
-            .await
-            .map(|token| token.to_string())
-    }
-
-    /// Returns a valid access token as a shared string, requesting a new one through `refresh`
-    /// when the cached token is missing or within `EXPIRY_BUFFER` of expiring.
     ///
-    /// Serves the same cached token as [`TokenCache::get`], but hands out the cached
-    /// allocation instead of copying the token for every request.
-    ///
-    /// # Errors
-    ///
-    /// Returns the error produced by `refresh` if it fails to obtain a new token.
+    /// When `refresh` obtains the token through [`crate::get_json`], as
+    /// [`Credentials::access_token_shared`] does, token-endpoint request and parse failures
+    /// are already logged at error level inside the token request's `http.client` span:
+    /// token acquisition failing is unexpected. Callers should treat such an error as already
+    /// logged instead of emitting a second failure line for it.
     pub async fn get_shared<E, F, R>(&self, refresh: R) -> Result<Arc<str>, E>
     where
         R: FnOnce() -> F + Send,
@@ -183,38 +171,24 @@ impl Credentials {
         &self.client_secret
     }
 
-    /// Returns a valid access token, requesting a new one through the client-credentials grant
-    /// when the cached token is missing or within the expiry buffer of expiring.
-    ///
-    /// `grant` builds the token request against the shared HTTP client, applying the API's
-    /// client authentication scheme (a Basic authorization header for Spotify, form-encoded
-    /// credentials for Twitch).
-    ///
-    /// # Errors
-    ///
-    /// Returns an `http::ApiError` when the token request fails or its response cannot be
-    /// parsed.
-    pub async fn access_token(
-        &self,
-        grant: impl FnOnce(&reqwest::Client, &Self) -> reqwest::RequestBuilder + Send,
-    ) -> Result<String, crate::ApiError> {
-        self.access_token_shared(grant)
-            .await
-            .map(|token| token.to_string())
-    }
-
     /// Returns a valid access token as a shared string, requesting a new one through the
     /// client-credentials grant when the cached token is missing or within the expiry buffer of
     /// expiring.
     ///
-    /// Serves the same cached token as [`Credentials::access_token`], but hands out the cached
-    /// allocation instead of copying the token for every API request. `grant` builds the token
-    /// request exactly as for [`Credentials::access_token`].
+    /// `grant` builds the token request against the shared HTTP client, applying the API's
+    /// client authentication scheme (a Basic authorization header for Spotify, form-encoded
+    /// credentials for Twitch). The cached allocation is handed out to every API request
+    /// instead of copying the token.
     ///
     /// # Errors
     ///
     /// Returns an `http::ApiError` when the token request fails or its response cannot be
     /// parsed.
+    ///
+    /// The token request goes through [`crate::get_json`], which logs request and parse
+    /// failures at error level (token acquisition failing is unexpected) inside the token
+    /// request's `http.client` span. Callers should treat an `Auth`/`ApiError` from this
+    /// method as already logged and not emit a second log line for it.
     pub async fn access_token_shared(
         &self,
         grant: impl FnOnce(&reqwest::Client, &Self) -> reqwest::RequestBuilder + Send,
@@ -248,7 +222,7 @@ mod tests {
     async fn debug_output_redacts_the_token_and_the_client_secret() {
         let cache = TokenCache::new();
         cache
-            .get(|| async {
+            .get_shared(|| async {
                 Ok::<_, ()>(TokenResponse {
                     access_token: "super-secret-token".to_owned(),
                     expires_in: 3600,
@@ -295,10 +269,10 @@ mod tests {
             }
         };
 
-        let first = cache.get(refresh).await.unwrap();
-        let second = cache.get(refresh).await.unwrap();
+        let first = cache.get_shared(refresh).await.unwrap();
+        let second = cache.get_shared(refresh).await.unwrap();
 
-        assert_eq!(first, "token-0");
+        assert_eq!(&*first, "token-0");
         assert_eq!(second, first);
         assert_eq!(requests.load(Ordering::SeqCst), 1);
         assert_eq!(cached_token(&cache).as_deref(), Some("token-0"));
@@ -315,7 +289,7 @@ mod tests {
             let requests = Arc::clone(&requests);
 
             let token = cache
-                .get(|| async move {
+                .get_shared(|| async move {
                     requests.fetch_add(1, Ordering::SeqCst);
 
                     Ok::<_, ()>(TokenResponse {
@@ -326,7 +300,7 @@ mod tests {
                 .await
                 .unwrap();
 
-            assert_eq!(token, "short-lived");
+            assert_eq!(&*token, "short-lived");
         }
 
         assert_eq!(requests.load(Ordering::SeqCst), 2);
@@ -338,7 +312,7 @@ mod tests {
 
         let refresh = || async { Err("denied") };
 
-        assert_eq!(cache.get(refresh).await, Err("denied"));
+        assert_eq!(cache.get_shared(refresh).await.unwrap_err(), "denied");
         assert_eq!(cached_token(&cache), None);
     }
 
@@ -358,7 +332,7 @@ mod tests {
 
             handles.push(tokio::spawn(async move {
                 cache
-                    .get(|| async {
+                    .get_shared(|| async {
                         requests.fetch_add(1, Ordering::SeqCst);
                         tokio::time::sleep(Duration::from_millis(20)).await;
 
@@ -373,7 +347,7 @@ mod tests {
         }
 
         for handle in handles {
-            assert_eq!(handle.await.unwrap(), "token");
+            assert_eq!(&*handle.await.unwrap(), "token");
         }
 
         assert_eq!(requests.load(Ordering::SeqCst), 1);
@@ -398,19 +372,17 @@ mod tests {
         };
 
         let first = cache.get_shared(refresh).await.unwrap();
-        // The `String` accessor serves the same cache entry and must not refresh it.
-        let string = cache.get(refresh).await.unwrap();
         let second = cache.get_shared(refresh).await.unwrap();
         let cached = cached_token(&cache).expect("the token is cached");
 
-        assert_eq!(string, "token");
+        assert_eq!(&*first, "token");
         assert!(Arc::ptr_eq(&first, &second));
         assert!(Arc::ptr_eq(&second, &cached));
         assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
-    async fn access_token_requests_one_token_through_the_grant() {
+    async fn access_token_shared_requests_one_token_through_the_grant() {
         use serde_json::json;
         use zeta_test_support::wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 
@@ -439,11 +411,11 @@ mod tests {
         };
 
         // The second call is served from the cache, so the token endpoint is hit once.
-        let first = credentials.access_token(grant).await.unwrap();
-        let second = credentials.access_token(grant).await.unwrap();
+        let first = credentials.access_token_shared(grant).await.unwrap();
+        let second = credentials.access_token_shared(grant).await.unwrap();
 
-        assert_eq!(first, "token");
-        assert_eq!(second, "token");
+        assert_eq!(&*first, "token");
+        assert_eq!(&*second, "token");
     }
 
     #[tokio::test]
@@ -475,13 +447,12 @@ mod tests {
                 .form(&[("grant_type", "client_credentials")])
         };
 
-        // The `String` accessor populates the cache; both shared reads must serve that same
-        // allocation, and the mock's `expect(1)` pins the single token request.
-        let string = credentials.access_token(grant).await.unwrap();
+        // Both reads must serve the same cached allocation, and the mock's `expect(1)` pins the
+        // single token request.
         let first = credentials.access_token_shared(grant).await.unwrap();
         let second = credentials.access_token_shared(grant).await.unwrap();
 
-        assert_eq!(string, "token");
+        assert_eq!(&*first, "token");
         assert!(Arc::ptr_eq(&first, &second));
     }
 }

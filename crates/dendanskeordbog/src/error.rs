@@ -16,15 +16,16 @@ pub use zeta_http::RequestError;
 pub enum Error {
     /// Occurs when the HTTP client fails to be constructed.
     ///
-    /// This error is typically raised by `reqwest` during client initialization and is only
-    /// available when the `client` feature is enabled.
+    /// The shared [`zeta_http::try_build`] wraps the client build failure as a redacted
+    /// [`RequestError`]. This variant is only available when the `client` feature is enabled.
     #[cfg(feature = "client")]
     #[error("could not construct http client: {0}")]
     BuildClient(#[source] RequestError),
     /// Represents an error that occurred while sending an HTTP request or reading its body.
     ///
-    /// This could be due to a network issue, a timeout, or other `reqwest` internal errors.
-    /// This variant is only available when the `client` feature is enabled.
+    /// This could be due to a network issue, a timeout, or another transport failure, wrapped as
+    /// a redacted [`RequestError`]. This variant is only available when the `client` feature is
+    /// enabled.
     #[cfg(feature = "client")]
     #[error("request error: {0}")]
     Request(#[source] RequestError),

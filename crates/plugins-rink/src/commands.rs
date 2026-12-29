@@ -6,7 +6,7 @@
 //! retries once, mirroring upstream rink's REPL.
 
 use zeta_plugin::irc::send_reply;
-use zeta_plugin::{Client, CommandEvent, ZetaError, plugin_err};
+use zeta_plugin::{Client, CommandEvent, ZetaError, plugin_err_message};
 
 use super::Rink;
 use super::actor::{EvalOutcome, Rewrite};
@@ -49,7 +49,7 @@ impl Rink {
         let actor = self
             .actor
             .as_ref()
-            .ok_or_else(|| plugin_err(std::io::Error::other("the rink actor is not running")))?;
+            .ok_or_else(|| plugin_err_message("the rink actor is not running"))?;
 
         let retry_line = match actor.eval(line.to_owned(), rewrite).await? {
             EvalOutcome::Answer(text) => return Ok(text),

@@ -13,6 +13,7 @@ default = []
 [dependencies]
 clap.workspace = true
 hickory-resolver.workspace = true
+plugins-shared.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

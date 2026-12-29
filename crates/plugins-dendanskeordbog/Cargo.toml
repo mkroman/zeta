@@ -12,9 +12,8 @@ default = []
 rustls = ["dendanskeordbog/rustls"]
 
 [dependencies]
-dendanskeordbog = { workspace = true, features = ["client", "log"] }
+dendanskeordbog = { workspace = true, features = ["client"] }
 serde.workspace = true
-tracing.workspace = true
 zeta-plugin = { workspace = true, features = ["http"] }
 
 [dev-dependencies]

@@ -5,33 +5,23 @@
 //! is not public. The details are scraped from the room page's `window.initialRoomDossier`
 //! JSON blob rather than an API; the plugin has no settings.
 
-use std::fmt;
-
 use serde::Deserialize;
-use tracing::{debug, warn};
+use tracing::debug;
 use url::Url;
 
 use zeta_http as http;
-use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{IrcError, labeled_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin};
-use zeta_url::RedactedUrl;
+use zeta_plugin::irc::{IrcError, emphasized, labeled_reply, send_reply};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin};
 use zeta_utils::text;
 
 /// The Chaturbate hosts whose links this plugin handles.
 const URL_HOSTS: &[&str] = &["chaturbate.com", "www.chaturbate.com"];
 
 /// Plugin for handling Chaturbate URLs and fetching broadcaster room info.
+#[derive(Debug)]
 pub struct Chaturbate {
-    client: reqwest::Client,
-}
-
-// Manual implementation: the HTTP client is opaque and carries no printable plugin state.
-impl fmt::Debug for Chaturbate {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Chaturbate").finish_non_exhaustive()
-    }
+    client: http::HttpClient,
 }
 
 /// Errors that can occur when fetching or parsing a Chaturbate room.
@@ -68,7 +58,7 @@ pub struct RoomDossier {
 impl Chaturbate {
     fn new(ctx: &Context) -> Result<Self, ZetaError> {
         Ok(Self {
-            client: ctx.http().clone(),
+            client: ctx.http().clone().into(),
         })
     }
 
@@ -84,18 +74,12 @@ impl Chaturbate {
         if let Some(username) = extract_username(url.url()) {
             debug!(chaturbate.username = %username, "processing chaturbate url");
             if let Err(error) = self.process_broadcaster(&username, channel, client).await {
-                // `zeta-http` already logs a failed request; only the room context is missing.
-                if let Error::Request(_) = &error {
-                    debug!(
-                        exception.message = %Chain(&error),
-                        "chaturbate room lookup failed"
-                    );
-                } else {
-                    warn!(
-                        exception.message = %Chain(&error),
-                        "chaturbate room lookup failed"
-                    );
-                }
+                // `zeta-http` already logs a failed request; a missing dossier is a domain miss.
+                zeta_plugin::log_lookup_failure!(
+                    error,
+                    matches!(error, Error::Request(_) | Error::DossierNotFound),
+                    "chaturbate room lookup failed"
+                );
 
                 send_reply(
                     client,
@@ -127,7 +111,7 @@ impl Chaturbate {
         client: &Client,
     ) -> Result<(), Error> {
         let url = format!("https://chaturbate.com/{username}/");
-        debug!(url.full = %RedactedUrl::from_unparsed(&url), "fetching chaturbate page");
+        debug!("fetching chaturbate page");
 
         let html = http::get_text(self.client.get(&url)).await?;
 
@@ -135,13 +119,15 @@ impl Chaturbate {
         debug!(?dossier, "parsed room dossier");
 
         let username = irc::unstyle_text(&dossier.broadcaster_username);
-        let gender = irc::unstyle_text(&dossier.broadcaster_gender);
         let title = irc::unstyle_text(&dossier.room_title);
 
         let msg = if dossier.room_status == "offline" {
-            format!("{username} (\x0foffline\x0310)")
+            format!("{username} ({})", emphasized("offline"))
         } else {
-            format!("{username} (\x0f{gender}\x0310) - {title}")
+            format!(
+                "{username} ({}) - {title}",
+                emphasized(irc::unstyle_text(&dossier.broadcaster_gender))
+            )
         };
 
         send_reply(client, channel, labeled_reply("Chaturbate", &msg))?;
@@ -208,20 +194,10 @@ fn extract_username(url: &Url) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zeta_test_support::assert_parses;
+    use zeta_test_support::{api_error, assert_parses};
 
     fn fixture_html(name: &str) -> String {
         zeta_test_support::fixture!(format!("chaturbate/{name}.html"))
-    }
-
-    /// Returns an API failure for the reply-mapper tests.
-    fn api_error() -> http::ApiError {
-        let error = reqwest::Client::new()
-            .get("not a url")
-            .build()
-            .expect_err("a relative URL cannot be built into a request");
-
-        http::ApiError::from(http::RequestError::from(error))
     }
 
     #[test]

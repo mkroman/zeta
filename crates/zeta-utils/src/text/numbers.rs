@@ -10,14 +10,11 @@ pub fn pluralize_noun(count: u64, noun: &str) -> String {
     format!("{noun}{suffix}")
 }
 
-/// Formats `count` with `noun`, pluralized by a trailing `s` unless `count` is one — e.g.
-/// `"1 filter"` or `"3 filters"`.
+/// Formats `count` with thousands separators and `noun`, pluralized by a trailing `s` unless
+/// `count` is one — e.g. `"1 filter"`, `"3 filters"` or `"1,204 views"`.
 #[must_use]
-pub fn pluralize(count: usize, noun: &str) -> String {
-    format!(
-        "{count} {}",
-        pluralize_noun(u64::try_from(count).unwrap_or(u64::MAX), noun)
-    )
+pub fn pluralize(count: u64, noun: &str) -> String {
+    format!("{} {}", format_number(count), pluralize_noun(count, noun))
 }
 
 /// Formats `value` with thousands separators, using the English grouping convention.
@@ -63,8 +60,9 @@ mod tests {
 
     #[test]
     fn pluralizes_by_count() {
-        assert_eq!(pluralize(0, "filter"), "0 filters");
-        assert_eq!(pluralize(1, "filter"), "1 filter");
-        assert_eq!(pluralize(2, "filter"), "2 filters");
+        assert_eq!(pluralize(0_u64, "filter"), "0 filters");
+        assert_eq!(pluralize(1_u64, "filter"), "1 filter");
+        assert_eq!(pluralize(2_u64, "filter"), "2 filters");
+        assert_eq!(pluralize(1_204_u64, "view"), "1,204 views");
     }
 }

@@ -3,7 +3,6 @@
 
 use super::*;
 
-use clap::CommandFactory;
 use zeta_plugin::irc::{self, MAX_LISTING_LENGTH};
 use zeta_plugin::{NoSettings, Registered};
 use zeta_utils::text;
@@ -13,9 +12,7 @@ use crate::format::{changed_response, describe, listing};
 
 #[test]
 fn cli_definition_is_valid() {
-    // clap reports contradictory definitions through asserts; evaluating them here turns a
-    // bad definition into a test failure instead of a panic in debug builds.
-    Opts::command().debug_assert();
+    zeta_test_support::assert_cli_valid!(Opts);
 }
 
 #[tokio::test]

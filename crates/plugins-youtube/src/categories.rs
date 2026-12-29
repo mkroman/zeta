@@ -7,11 +7,6 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::MissedTickBehavior;
-use tracing::{Instrument, debug, warn};
-
-use zeta_plugin::Chain;
-
 use super::YouTube;
 use super::api::fetch_video_categories;
 
@@ -40,42 +35,18 @@ impl YouTube {
             Arc::clone(&self.video_categories),
         );
 
-        tokio::spawn(async move {
-            tracing::info_span!("video_category.refresh.start").in_scope(|| {
-                debug!("starting video category refresh task");
-            });
-
-            // The first tick completes immediately, populating the cache at startup.
-            let mut interval = tokio::time::interval(CATEGORIES_CHECK_INTERVAL);
-            interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
-
-            loop {
-                interval.tick().await;
-
-                async {
-                    let refreshed = cache
-                        .refresh(|| async {
-                            fetch_video_categories(&client, &api_key, &region_code)
-                                .await
-                                .map(Arc::new)
-                        })
-                        .await;
-
-                    if let Err(error) = refreshed {
-                        warn!(
-                            exception.message = %Chain(&error),
-                            "could not refresh video categories"
-                        );
-                    }
-                }
-                // The target stays under `zeta`: the tick parents the HTTP calls, and a plugin
-                // log filter must not leave them as trace roots of their own.
-                .instrument(tracing::info_span!(
-                    target: "zeta.plugins",
-                    "video_category.refresh"
-                ))
-                .await;
-            }
-        });
+        drop(plugins_shared::spawn_ttl_refresh!(
+            cache,
+            CATEGORIES_CHECK_INTERVAL,
+            "video_category.refresh.start",
+            "starting video category refresh task",
+            "video_category.refresh",
+            "could not refresh video categories",
+            || async {
+                fetch_video_categories(&client, &api_key, &region_code)
+                    .await
+                    .map(Arc::new)
+            },
+        ));
     }
 }

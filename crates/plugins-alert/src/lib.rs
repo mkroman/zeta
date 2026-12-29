@@ -37,12 +37,12 @@ use tokio::sync::mpsc;
 use tracing::warn;
 
 use zeta_plugin::database::Attribution;
-use zeta_plugin::irc::{labeled_reply, parse_or_usage, send_reply};
+use zeta_plugin::irc::{RESET, labeled_reply, parse_or_usage_labeled, send_reply, usage_line};
 use zeta_plugin::{
     ArgsMode, Chain, Client, CommandEvent, Context, Subscriptions, ZetaError, plugin, plugin_err,
 };
 
-use self::args::{ALERT, Opts, USAGE};
+use self::args::{ALERT, Opts};
 use self::format::success_message;
 use self::time::{parse_time, split_args};
 
@@ -185,9 +185,7 @@ impl AlertPlugin {
 
         let nickname = sender.nick;
 
-        let Some(opts) = parse_or_usage::<Opts>(client, command, ArgsMode::Words, |line| {
-            labeled_reply("Alert", line)
-        })?
+        let Some(opts) = parse_or_usage_labeled::<Opts>(client, command, ArgsMode::Words, "Alert")?
         else {
             return Ok(());
         };
@@ -199,7 +197,14 @@ impl AlertPlugin {
         let input = opts.input();
 
         let Some((message, time_spec)) = split_args(&input) else {
-            send_reply(client, channel, labeled_reply("Alert", USAGE))?;
+            send_reply(
+                client,
+                channel,
+                labeled_reply(
+                    "Alert",
+                    usage_line(".alert", "[-l] <message> <in|at> <datetime>"),
+                ),
+            )?;
 
             return Ok(());
         };
@@ -228,7 +233,7 @@ impl AlertPlugin {
                     channel,
                     labeled_reply(
                         "Alert",
-                        format_args!("{} Alert stored for\x0f {local}.", success_message()),
+                        format_args!("{} Alert stored for{RESET} {local}.", success_message()),
                     ),
                 )?;
             }

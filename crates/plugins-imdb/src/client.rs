@@ -14,8 +14,6 @@ mod query;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
-
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -28,28 +26,18 @@ use super::error::Error;
 use super::model::{Person, SearchResult, Title};
 use zeta_http as http;
 use zeta_http::HttpConfig;
-use zeta_http::RequestError;
-use zeta_http::reqwest;
 use zeta_http::reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue, ORIGIN, REFERER};
 
 /// GraphQL endpoint of IMDb's internal API.
 pub(crate) const GRAPHQL_URL: &str = "https://api.graphql.imdb.com/";
 
 /// A client for IMDb's internal GraphQL API.
+#[derive(Debug)]
 pub struct GraphQlClient {
     /// HTTP client for GraphQL requests.
-    http: reqwest::Client,
+    http: http::HttpClient,
     /// Whether to include adult titles in search results.
     include_adult: bool,
-}
-
-// Manual implementation: the HTTP client carries the localization headers and is opaque.
-impl fmt::Debug for GraphQlClient {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GraphQlClient")
-            .field("include_adult", &self.include_adult)
-            .finish_non_exhaustive()
-    }
 }
 
 impl GraphQlClient {
@@ -77,13 +65,11 @@ impl GraphQlClient {
             HeaderValue::from_str(&settings.user_language)?,
         );
 
-        let http = http::builder(config)
-            .default_headers(headers)
-            .build()
-            .map_err(|error| Error::from(RequestError::from(error)))?;
+        let http =
+            http::try_build(http::builder(config).default_headers(headers)).map_err(Error::from)?;
 
         Ok(Self {
-            http,
+            http: http.into(),
             include_adult: settings.include_adult,
         })
     }

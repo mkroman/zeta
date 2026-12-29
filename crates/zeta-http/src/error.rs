@@ -26,6 +26,9 @@ mod request {
     use std::fmt::Write as _;
     use tracing::Level;
     use zeta_url::RedactedUrl;
+    use zeta_utils::error::append_source_chain;
+
+    use crate::logging::log_at;
 
     /// Renders the message a log line gets: `kind`, its source chain and its redacted URL.
     ///
@@ -45,14 +48,8 @@ mod request {
             cause = cause.and_then(|link| link.source());
         }
 
-        while let Some(link) = cause {
-            let text = link.to_string();
-
-            if !text.is_empty() && !message.ends_with(&text) {
-                let _ = write!(message, ": {text}");
-            }
-
-            cause = link.source();
+        if let Some(cause) = cause {
+            append_source_chain(&mut message, cause);
         }
 
         if let Some(url) = url {
@@ -124,41 +121,15 @@ mod request {
         }
     }
 
-    /// Logs a failed request at `level`; a tracing callsite needs a constant level, so the
-    /// dynamic one is mapped to the matching macro.
+    /// Logs a failed request at `level`.
     fn log_failure(level: Level, url: &RedactedUrl, error_type: &'static str, message: &str) {
-        match level {
-            Level::ERROR => tracing::error!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::WARN => tracing::warn!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::INFO => tracing::info!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::DEBUG => tracing::debug!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            _ => tracing::trace!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-        }
+        log_at!(
+            level,
+            url.full = %url,
+            error.type = error_type,
+            exception.message = message,
+            "request failed"
+        );
     }
 
     /// A transport error whose URL has been redacted and whose message is rendered once.

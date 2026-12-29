@@ -26,21 +26,6 @@ impl CatalogEntry {
             url_scope,
         }
     }
-
-    /// Whether the plugin declares that it handles links posted on `host`.
-    ///
-    /// Only exact host registrations count: a plugin registered for every URL
-    /// ([`UrlScope::Any`]) advertises no specific hosts and is therefore not a reason for a
-    /// generic handler to skip a link.
-    #[must_use]
-    pub fn handles_host(&self, host: &str) -> bool {
-        match self.url_scope {
-            UrlScope::Hosts(hosts) => hosts
-                .iter()
-                .any(|handled| handled.eq_ignore_ascii_case(host)),
-            UrlScope::None | UrlScope::Any => false,
-        }
-    }
 }
 
 /// Snapshot of the plugins registered with the bot and the events they handle.
@@ -83,10 +68,9 @@ impl PluginCatalog {
 
     /// Whether any entry declares that it handles links posted on `host`.
     ///
-    /// Hosts are matched exactly after ASCII-lowercasing both sides, mirroring
-    /// [`CatalogEntry::handles_host`]. A plugin registered for every URL ([`UrlScope::Any`])
-    /// advertises no specific hosts and is therefore not a reason for a generic handler to skip
-    /// a link.
+    /// Hosts are matched exactly after ASCII-lowercasing both sides. A plugin registered for
+    /// every URL ([`UrlScope::Any`]) advertises no specific hosts and is therefore not a reason
+    /// for a generic handler to skip a link.
     #[must_use]
     pub fn handles_host(&self, host: &str) -> bool {
         self.handled_hosts.contains(host)
@@ -133,20 +117,5 @@ mod tests {
 
         let empty = PluginCatalog::new(Vec::new());
         assert!(!empty.handles_host("example.com"));
-    }
-
-    #[test]
-    fn catalog_and_entry_agree_on_handled_hosts() {
-        let hosts = &["imdb.com", "www.imdb.com"];
-        let catalog = PluginCatalog::new(vec![entry("imdb", UrlScope::Hosts(hosts))]);
-        let entry = &catalog.entries[0];
-
-        for host in ["imdb.com", "m.imdb.com", "example.com"] {
-            assert_eq!(
-                catalog.handles_host(host),
-                entry.handles_host(host),
-                "for {host}"
-            );
-        }
     }
 }

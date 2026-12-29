@@ -21,5 +21,8 @@ zeta-plugin = { workspace = true, features = ["database"] }
 zeta-url = { workspace = true }
 zeta-utils = { workspace = true, features = ["chrono"] }
 
+[dev-dependencies]
+zeta-test-support = { workspace = true, features = ["context", "http"] }
+
 [lints]
 workspace = true

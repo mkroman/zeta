@@ -174,11 +174,13 @@ pub(crate) fn try_init(tracing: &config::TracingConfig) -> miette::Result<Teleme
 /// them) in the export: without them the client spans would become roots of their own traces.
 ///
 /// The client crates' request-failure and response-parse lines live in the shared
-/// `zeta_http::error::request` and `zeta_http::json` helpers since #525, so the crates' own
-/// debug directives no longer reach them. Enable exactly those two targets at debug rather than
-/// `zeta_http=debug`, which would also turn on the per-request client and response detail.
+/// `zeta_http::error::request` and `zeta_http::json` helpers, so those diagnostics are covered
+/// by those two targets. Client-crate per-operation debug detail is opt-in with `RUST_LOG`
+/// (e.g. `RUST_LOG=…,reddit=debug`). Enable exactly those two `zeta_http` targets at debug
+/// rather than `zeta_http=debug`, which would also turn on the per-request client and response
+/// detail.
 const DEFAULT_FILTER: &str = concat!(
-    "zeta=info,plugins=info,reddit=debug,dendanskeordbog=debug,kagi=debug,coinmarketcap=debug,",
+    "zeta=info,plugins=info,",
     "zeta_http::error=debug,zeta_http::json=debug"
 );
 
@@ -239,6 +241,30 @@ mod tests {
             assert!(
                 !tracing::enabled!(target: "zeta_http::client", Level::DEBUG),
                 "unrelated zeta_http debug detail must stay off by default"
+            );
+            assert!(
+                tracing::enabled!(target: "zeta_http::client", Level::INFO),
+                "the zeta info level must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "plugins_titles::lib", Level::INFO),
+                "the plugins info level must stay enabled by default"
+            );
+            assert!(
+                !tracing::enabled!(target: "reddit", Level::DEBUG),
+                "reddit per-operation debug detail must be opt-in"
+            );
+            assert!(
+                !tracing::enabled!(target: "dendanskeordbog", Level::DEBUG),
+                "dendanskeordbog per-operation debug detail must be opt-in"
+            );
+            assert!(
+                !tracing::enabled!(target: "kagi", Level::DEBUG),
+                "kagi per-operation debug detail must be opt-in"
+            );
+            assert!(
+                !tracing::enabled!(target: "coinmarketcap", Level::DEBUG),
+                "coinmarketcap per-operation debug detail must be opt-in"
             );
         });
     }

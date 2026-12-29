@@ -153,6 +153,29 @@ macro_rules! assert_empty {
     };
 }
 
+/// Asserts that a clap-derived parser type's command is internally consistent.
+///
+/// Calls `clap::CommandFactory::command` and `clap::Command::debug_assert`, so the
+/// consuming crate needs `clap` (the workspace dependency) in its dependencies. Run it from a
+/// test to execute clap's debug assertions over the generated command.
+///
+/// ```ignore
+/// #[test]
+/// fn cli_is_valid() {
+///     zeta_test_support::assert_cli_valid!(Opts);
+/// }
+/// ```
+///
+/// # Panics
+///
+/// Panics if clap's debug assertions reject the generated command.
+#[macro_export]
+macro_rules! assert_cli_valid {
+    ($ty:ty $(,)?) => {
+        <$ty as ::clap::CommandFactory>::command().debug_assert();
+    };
+}
+
 #[cfg(test)]
 mod tests {
     use super::assert_url_hosts_cover;

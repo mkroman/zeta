@@ -14,6 +14,8 @@
 mod client;
 mod config;
 mod error;
+#[cfg(any(feature = "request", feature = "http", feature = "emulated"))]
+mod logging;
 #[cfg(feature = "http")]
 mod redirect;
 #[cfg(feature = "http")]
@@ -44,7 +46,7 @@ pub mod json;
 #[cfg(feature = "oauth")]
 pub mod oauth;
 
-pub use config::HttpConfig;
+pub use config::{ClientOptions, DEFAULT_TIMEOUT, DEFAULT_USER_AGENT, HttpConfig};
 #[cfg(any(feature = "request", feature = "http"))]
 pub use error::RequestError;
 #[cfg(feature = "emulated")]
@@ -52,16 +54,16 @@ pub use error::WreqError;
 #[cfg(feature = "emulated")]
 pub(crate) use uri::RedactedUriRef;
 
+#[cfg(any(feature = "request", feature = "http"))]
+pub use client::{HttpClient, client_builder, send, send_at, try_build};
 #[cfg(feature = "http")]
 pub use client::{build_client, builder};
-#[cfg(any(feature = "request", feature = "http"))]
-pub use client::{client_builder, send};
 #[cfg(feature = "http")]
-pub use redirect::{RedirectError, redirect_location};
+pub use redirect::{RedirectError, redirect_location, redirect_location_at};
 #[cfg(feature = "http")]
 pub use response::{
     ApiError, LOGGED_BODY_LENGTH, get_json, get_json_or_404, get_text, parse_response,
-    parse_response_or_404, parse_text,
+    parse_response_or_404, parse_text, parse_text_with_expected,
 };
 
 /// Unit tests for the transport-error wrappers.

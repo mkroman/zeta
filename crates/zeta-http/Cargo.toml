@@ -21,11 +21,11 @@ http = [
     "dep:zeta-utils",
 ]
 # The transport-error wrapper alone (used by the mirror crate without the HTTP stack).
-request = ["dep:reqwest"]
+request = ["dep:reqwest", "dep:zeta-utils"]
 # Internal plumbing for the browser-emulated stack: redaction of an `http::Uri`.
 uri = ["dep:http"]
 # Browser-emulated HTTP client for anti-bot-protected sites, built on wreq.
-emulated = ["dep:thiserror", "dep:wreq", "dep:wreq-util", "uri"]
+emulated = ["dep:thiserror", "dep:wreq", "dep:wreq-util", "dep:zeta-utils", "uri"]
 # OAuth2 client-credentials token caching.
 oauth = ["http", "dep:zeta-cache"]
 rustls = ["reqwest?/rustls"]

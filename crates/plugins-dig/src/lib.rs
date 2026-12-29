@@ -22,10 +22,10 @@ use hickory_resolver::{
 };
 use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
-use tracing::{Instrument, debug};
+use tracing::debug;
 
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, labeled_reply_prefix, send_reply};
+use zeta_plugin::irc::{labeled_reply, labeled_reply_prefix, send_lines, send_reply};
 use zeta_plugin::{BoxError, Chain, Client, Context, ZetaError, plugin};
 
 /// Settings for the dig plugin, from its `[plugins.dig]` configuration section.
@@ -146,9 +146,7 @@ impl Dig {
     ) -> Result<(), ZetaError> {
         match self.resolve(&opts.name, opts.record_type).await {
             Ok(result) => {
-                for line in result.to_string().lines() {
-                    send_reply(client, channel, line.to_owned())?;
-                }
+                send_lines(client, channel, result)?;
             }
             Err(err) => {
                 debug!(exception.message = %Chain(&err), "dns lookup failed");
@@ -201,39 +199,26 @@ impl Dig {
         name: &str,
         record_type: RecordType,
     ) -> Result<LookupResult, Error> {
-        // `dns.question.name` is the OpenTelemetry convention for the name a DNS query asks
-        // for: https://opentelemetry.io/docs/specs/semconv/registry/attributes/dns/
-        debug!(dns.question.name = %name, "resolving dns records");
-
-        let lookup = self
-            .resolver
-            .lookup(name, record_type)
-            .instrument(tracing::info_span!(
-                "dns.lookup",
-                dns.question.name = %name
-            ))
+        let lookup = self.resolver.lookup(name, record_type);
+        let lookup = plugins_shared::dns::lookup(name, "resolving dns records", lookup)
             .await
             .map_err(Error::Resolve)?;
 
-        // `dns.answers` is the OpenTelemetry convention for the addresses a lookup resolved
-        // to, so only address records go through it — the answers of any other record type
-        // are not addresses and stay in the reply to the channel. The string array is built
-        // only when debug logging is on: the collection itself would run for every lookup
-        // even when the event is filtered out.
-        if tracing::enabled!(tracing::Level::DEBUG) {
-            let addresses: Vec<String> = lookup
-                .answers()
-                .iter()
-                .filter(|record| matches!(record.record_type(), RecordType::A | RecordType::AAAA))
-                .map(|record| record.data.to_string())
-                .collect();
-
-            if !addresses.is_empty() {
-                // `dns.answers` is a string array per convention; tracing macros have no array
-                // value type, so it goes through Debug as a single string.
-                debug!(dns.answers = ?addresses, "resolved dns records");
-            }
-        }
+        // Only A/AAAA answers are addresses; other record types stay in the reply to the
+        // channel.
+        plugins_shared::dns::log_answers(
+            || {
+                lookup
+                    .answers()
+                    .iter()
+                    .filter(|record| {
+                        matches!(record.record_type(), RecordType::A | RecordType::AAAA)
+                    })
+                    .map(|record| record.data.to_string())
+                    .collect()
+            },
+            "resolved dns records",
+        );
 
         Ok(LookupResult(lookup))
     }
@@ -242,14 +227,11 @@ impl Dig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
-    use zeta_test_support::settings_tests;
+    use zeta_test_support::{assert_cli_valid, settings_tests};
 
     #[test]
     fn cli_definition_is_valid() {
-        // clap reports contradictory definitions through asserts; evaluating them here turns a
-        // bad definition into a test failure instead of a panic in debug builds.
-        Opts::command().debug_assert();
+        assert_cli_valid!(Opts);
     }
 
     #[test]

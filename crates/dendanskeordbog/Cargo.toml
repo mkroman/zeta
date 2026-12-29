@@ -15,8 +15,6 @@ default = ["serde", "client", "default-tls"]
 default-tls = ["rustls"]
 # TLS backend using rustls with the bundled aws-lc-rs provider and platform verifier roots.
 rustls = ["reqwest?/rustls"]
-# Logging events using `tracing`
-log = ["dep:tracing"]
 serde = ["dep:serde"]
 
 [dependencies]
@@ -25,8 +23,8 @@ scraper = { workspace = true }
 serde = { workspace = true, features = ["derive"], optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, optional = true, default-features = false, features = ["rt"] }
-tracing = { workspace = true, optional = true }
-zeta-http = { workspace = true, features = ["request"], optional = true }
+tracing = { workspace = true }
+zeta-http = { workspace = true, features = ["http"], optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["net"] }

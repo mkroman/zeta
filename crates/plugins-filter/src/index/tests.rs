@@ -6,6 +6,7 @@ use zeta_plugin::Sender;
 
 use super::FilterIndex;
 use crate::model::{Filter, NewFilter};
+use crate::test_support::measure;
 
 fn filter(id: i32, criteria: NewFilter) -> Filter {
     Filter::from_new_filter(id, criteria)
@@ -476,30 +477,6 @@ fn benchmark_index() -> FilterIndex {
 #[test]
 #[ignore = "benchmark: run explicitly with --ignored --nocapture"]
 fn benchmark_matches_and_ignores() {
-    use std::time::Instant;
-
-    #[allow(clippy::cast_precision_loss)] // iteration counts are far below 2^52
-    fn measure(mut operation: impl FnMut() -> bool) -> f64 {
-        const ITERATIONS: usize = 100_000;
-        const RUNS: usize = 5;
-
-        let mut best = f64::MAX;
-
-        for _ in 0..RUNS {
-            let start = Instant::now();
-
-            for _ in 0..ITERATIONS {
-                std::hint::black_box(operation());
-            }
-
-            let nanos = start.elapsed().as_secs_f64() * 1e9;
-
-            best = best.min(nanos / ITERATIONS as f64);
-        }
-
-        best
-    }
-
     let index = benchmark_index();
     let url: Url = "https://site-0-0.example/some/path".parse().unwrap();
     let sender = Sender::new("someone", "user", "host.example");

@@ -35,4 +35,4 @@ pub const TOKEN_URL: &str = "https://www.reddit.com/api/v1/access_token";
 /// Identifying HTTP user agent for API requests (i.e. `linux:zeta:<VERSION> (by /u/drizz)`)
 pub const USER_AGENT: &str = concat!("rust:reddit:", env!("CARGO_PKG_VERSION"), " (by /u/drizz)");
 /// The duration before a HTTP request times out.
-pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HTTP_TIMEOUT: Duration = zeta_http::DEFAULT_TIMEOUT;

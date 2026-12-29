@@ -26,13 +26,12 @@ pub use service::Resource;
 use std::fmt;
 
 use clap::Parser;
-use tracing::warn;
 use url::Url;
 
 use self::service::OfnService;
 use zeta_plugin::database::Attribution;
-use zeta_plugin::irc::{labeled_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin, plugin_err};
+use zeta_plugin::irc::{RESET, emphasized, labeled_reply, send_reply};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin, plugin_err};
 use zeta_utils::duration::TimeInWordsExt;
 use zeta_utils::text::format_number;
 
@@ -48,17 +47,10 @@ fn record_reply(error: &Error) -> String {
 }
 
 /// The ofn plugin: records posted URLs and reports reposts.
+#[derive(Debug)]
 pub struct Ofn {
     /// The history service.
     service: OfnService,
-}
-
-// Manual implementation: the service holds the database-backed repository, which is not part of
-// the plugin's printable state.
-impl fmt::Debug for Ofn {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Ofn").finish_non_exhaustive()
-    }
 }
 
 impl Ofn {
@@ -101,7 +93,11 @@ impl Ofn {
             }
             Ok(None) => {}
             Err(error) => {
-                warn!(exception.message = %Chain(&error), "could not record the url");
+                zeta_plugin::log_lookup_failure!(
+                    error,
+                    matches!(error, Error::InsertUrlNoHost),
+                    "could not record the url"
+                );
 
                 send_reply(client, origin.channel, formatted_err(record_reply(&error)))?;
             }
@@ -171,7 +167,11 @@ impl Ofn {
                     format_number(u64::try_from(stats.num_yt_ids_today).unwrap_or_default());
 
                 let output = format!(
-                    "URLs:\x0f {num_urls}\x0310 (\x0f{num_urls_today}\x0310 today) YouTube Videos:\x0f {num_yt_ids}\x0310 (\x0f{num_yt_ids_today}\x0310 today)"
+                    "URLs:{} ({} today) YouTube Videos:{} ({} today)",
+                    emphasized(format_args!(" {num_urls}")),
+                    emphasized(&num_urls_today),
+                    emphasized(format_args!(" {num_yt_ids}")),
+                    emphasized(&num_yt_ids_today),
                 );
 
                 send_reply(client, channel, labeled_reply("OFN", &output))?;
@@ -221,19 +221,16 @@ enum Subcommand {
 pub struct Stats {}
 
 fn formatted_err(error: impl fmt::Display) -> String {
-    labeled_reply("OFN", format_args!("Error:\x0f {error}"))
+    labeled_reply("OFN", format_args!("Error:{RESET} {error}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
 
     #[test]
     fn cli_definition_is_valid() {
-        // clap reports contradictory definitions through asserts; evaluating them here turns a
-        // bad definition into a test failure instead of a panic in debug builds.
-        Opts::command().debug_assert();
+        zeta_test_support::assert_cli_valid!(Opts);
     }
 
     #[test]

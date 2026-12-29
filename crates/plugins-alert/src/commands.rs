@@ -3,10 +3,10 @@
 use tokio::sync::mpsc;
 use tracing::{Instrument, debug, error, trace, warn};
 
-use zeta_plugin::irc::{labeled_reply, send_reply, send_reply_via, unstyle_text};
+use zeta_plugin::irc::{labeled_reply, send_reply, send_reply_via, unstyle_text, usage_line};
 use zeta_plugin::{Chain, Client, ZetaError};
 
-use super::args::{Opts, USAGE};
+use super::args::Opts;
 use super::format::format_pending;
 use super::{Alert, AlertPlugin};
 
@@ -20,7 +20,14 @@ impl AlertPlugin {
         opts: &Opts,
     ) -> Result<(), ZetaError> {
         if !opts.args.is_empty() {
-            send_reply(client, channel, labeled_reply("Alert", USAGE))?;
+            send_reply(
+                client,
+                channel,
+                labeled_reply(
+                    "Alert",
+                    usage_line(".alert", "[-l] <message> <in|at> <datetime>"),
+                ),
+            )?;
 
             return Ok(());
         }

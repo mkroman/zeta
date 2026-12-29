@@ -23,6 +23,7 @@ zeta-utils = { workspace = true, features = ["time"] }
 [dev-dependencies]
 serde_json.workspace = true
 similar-asserts = { workspace = true }
+zeta-test-support = { workspace = true, features = ["context", "http"] }
 
 [lints]
 workspace = true

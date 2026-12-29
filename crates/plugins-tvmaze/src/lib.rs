@@ -7,18 +7,16 @@
 //! are reported in the channel.
 //!
 //! The TVmaze API is public and needs no credentials. The plugin has no settings.
-use std::fmt;
-
 use serde::Deserialize;
 use tracing::{debug, instrument};
 
 use zeta_http as http;
-use zeta_http::reqwest;
 use zeta_http::reqwest::Url;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, labeled_reply_with_subject, send_lookup_reply};
+use zeta_plugin::irc::{
+    RESET, emphasized, labeled_reply, labeled_reply_with_subject, send_lookup_reply,
+};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
-use zeta_url::RedactedUrl;
 use zeta_utils::duration::DistanceInWordsExt;
 
 /// The single-search endpoint shows are looked up against.
@@ -38,16 +36,10 @@ pub enum Error {
 }
 
 /// The TVmaze plugin: looks up shows and their next episodes.
+#[derive(Debug)]
 pub struct Tvmaze {
     /// HTTP client for API requests.
-    client: reqwest::Client,
-}
-
-// Manual implementation: the HTTP client is opaque and carries no printable plugin state.
-impl fmt::Debug for Tvmaze {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tvmaze").finish_non_exhaustive()
-    }
+    client: http::HttpClient,
 }
 
 /// Represents a TV show from the TVmaze API.
@@ -133,9 +125,9 @@ impl Tvmaze {
     // The `Plugin` trait requires the constructor to return `Result`, even when initialization
     // cannot fail.
     fn new(ctx: &Context) -> Result<Self, ZetaError> {
-        let client = ctx.http().clone();
-
-        Ok(Self { client })
+        Ok(Self {
+            client: ctx.http().clone().into(),
+        })
     }
 
     /// Replies to `.next` with the show's next episode, or its current status.
@@ -156,7 +148,11 @@ impl Tvmaze {
             command.channel(),
             self.single_search(command.args()),
             |show| Self::format_show_message(&show),
-            |error| Self::format_error_message(&error),
+            |error| {
+                zeta_plugin::log_lookup_failure!(error, true, "tvmaze lookup failed");
+
+                Self::format_error_message(&error)
+            },
         )
         .await?;
 
@@ -178,10 +174,6 @@ impl Tvmaze {
     #[instrument(name = "tvmaze.search", skip_all, fields(search.query = %name))]
     pub async fn single_search(&self, name: &str) -> Result<Show, Error> {
         let url = Self::build_search_url(name);
-        debug!(
-            url.full = %RedactedUrl::from_url(&url),
-            "requesting single search"
-        );
 
         let show = http::get_json_or_404(self.client.get(url), Error::NotFound).await?;
 
@@ -210,7 +202,9 @@ impl Tvmaze {
             .airstamp
             .map_or_else(|| "???".to_string(), DistanceInWordsExt::time_until);
         let content = format!(
-            "Next episode “\x0f{title}\x0310” (\x0f{season}x{number:02}\x0310) airs in\x0f {time_until_air}"
+            "Next episode “{}” ({}) airs in{RESET} {time_until_air}",
+            emphasized(&title),
+            emphasized(format_args!("{season}x{number:02}"))
         );
         let name = irc::unstyle_text(&show.name);
 
@@ -222,7 +216,9 @@ impl Tvmaze {
         let name = irc::unstyle_text(&show.name);
         let status = irc::unstyle_text(&show.status);
         let content = format!(
-            "\x0f{name}\x0310 is currently marked as\x0f {status}\x0310 and there is no next episode"
+            "{} is currently marked as{} and there is no next episode",
+            emphasized(&name),
+            emphasized(format_args!(" {status}"))
         );
 
         Self::build_formatted_message(None, &content)
@@ -261,6 +257,7 @@ impl Tvmaze {
 mod tests {
     use super::*;
     use similar_asserts::assert_eq;
+    use zeta_test_support::{assert_reply_grade, status_error};
 
     /// Decodes a recorded search response for a running show with a scheduled next episode.
     fn show_with_next_episode() -> Show {
@@ -293,34 +290,21 @@ mod tests {
         .expect("the api response should decode")
     }
 
-    /// Builds an API failure whose body must never reach a reply.
-    fn api_error() -> Error {
-        Error::Api(http::ApiError::Status {
-            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            body: "secret body".to_owned(),
-        })
-    }
-
     #[test]
     fn formats_lookup_failures() {
         let not_found = irc::strip_formatting(&Tvmaze::format_error_message(&Error::NotFound));
         assert_eq!(not_found, "> TVmaze: show not found");
 
-        let api = irc::strip_formatting(&Tvmaze::format_error_message(&api_error()));
+        let api = irc::strip_formatting(&Tvmaze::format_error_message(&status_error::<Error>()));
         assert_eq!(api, "> TVmaze: could not fetch show information");
         assert!(!api.contains("secret body"), "{api}");
     }
 
     #[test]
     fn api_failures_display_a_reply_grade_sentence() {
-        let error = api_error();
+        let error = status_error::<Error>();
 
-        assert_eq!(error.to_string(), "the tvmaze request failed");
-        assert!(!error.to_string().contains("secret body"));
-        assert!(
-            std::error::Error::source(&error).is_some(),
-            "the api failure stays in the source chain"
-        );
+        assert_reply_grade(&error, "the tvmaze request failed", "secret body");
     }
 
     #[test]
@@ -359,11 +343,27 @@ mod tests {
 
     #[test]
     fn formats_the_next_episode_message() {
+        use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER};
+
         let show = show_with_next_episode();
 
         // The fixture's airstamp is in the past, so the time-until-air clamps to zero minutes.
-        let message = irc::strip_formatting(&Tvmaze::format_show_message(&show));
+        let raw = Tvmaze::format_show_message(&show);
 
+        // The opens reset to the default color before the emphasized values; the trailing
+        // `airs in` reset is open-ended and must not be followed by a color code.
+        assert_eq!(
+            raw,
+            format!(
+                "{REPLY_MARKER}{RESET}{BOLD} TVmaze{BOLD}{COLOR} ({RESET}A Show{COLOR}): \
+                 Next episode “{RESET}The Next One{COLOR}” ({RESET}2x07{COLOR}) \
+                 airs in{RESET} 0 minutes"
+            )
+        );
+        assert!(raw.ends_with("airs in\x0f 0 minutes"), "{raw:?}");
+        assert!(!raw.ends_with("\x0310"), "{raw:?}");
+
+        let message = irc::strip_formatting(&raw);
         assert!(
             message.contains("Next episode “The Next One” (2x07) airs in 0 minutes"),
             "{message}"
@@ -374,11 +374,26 @@ mod tests {
 
     #[test]
     fn formats_the_status_message_without_a_next_episode() {
+        use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER};
+
         let mut show = show_with_next_episode();
         show.embedded = None;
 
-        let message = irc::strip_formatting(&Tvmaze::format_show_message(&show));
+        let raw = Tvmaze::format_show_message(&show);
 
+        assert_eq!(
+            raw,
+            format!(
+                "{REPLY_MARKER}{RESET}{BOLD} TVmaze:{BOLD}{COLOR} {RESET}A Show{COLOR} \
+                 is currently marked as{RESET} Running{COLOR} and there is no next episode"
+            )
+        );
+        assert!(
+            raw.contains("marked as\x0f Running\x0310 and there is no next episode"),
+            "{raw:?}"
+        );
+
+        let message = irc::strip_formatting(&raw);
         assert!(
             message.contains("A Show is currently marked as Running and there is no next episode"),
             "{message}"

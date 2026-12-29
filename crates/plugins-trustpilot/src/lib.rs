@@ -17,9 +17,8 @@ use tracing::debug;
 use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, plain_reply, send_lookup_reply};
+use zeta_plugin::irc::{emphasized, labeled_reply, plain_reply, send_lookup_reply};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin, resolve_secret};
-use zeta_url::RedactedUrl;
 use zeta_utils::text::format_number;
 
 /// The business-unit search endpoint reviews are looked up against.
@@ -145,7 +144,11 @@ impl Trustpilot {
             command.channel(),
             self.search(command.args()),
             |business| format_business(&business, &self.review_domain),
-            |error| plain_reply(lookup_reply(&error)),
+            |error| {
+                zeta_plugin::log_lookup_failure!(error, true, "trustpilot lookup failed");
+
+                plain_reply(lookup_reply(&error))
+            },
         )
         .await?;
 
@@ -175,11 +178,7 @@ impl Trustpilot {
     async fn search(&self, query: &str) -> Result<BusinessUnit, Error> {
         let params = [("name", query)];
 
-        debug!(
-            url.full = %RedactedUrl::from_unparsed(FIND_URL),
-            ?params,
-            "searching trustpilot"
-        );
+        debug!(?params, "searching trustpilot");
 
         let request = self
             .client
@@ -201,7 +200,11 @@ fn format_business(b: &BusinessUnit, review_domain: &str) -> String {
     labeled_reply(
         "Trustpilot",
         format_args!(
-            "(\x0f{name}\x0310): Score:\x0f {score:.1}\x0310/\x0f5.0\x0310 Reviews:\x0f {reviews}\x0310 - {url}"
+            "({}): Score:{}/{} Reviews:{} - {url}",
+            emphasized(&name),
+            emphasized(format_args!(" {score:.1}")),
+            emphasized("5.0"),
+            emphasized(format_args!(" {reviews}")),
         ),
     )
 }
@@ -221,7 +224,7 @@ fn normalized_score(trust_score: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zeta_test_support::settings_tests;
+    use zeta_test_support::{assert_reply_grade, settings_tests, status_error};
 
     settings_tests! {
         Settings,
@@ -239,34 +242,24 @@ mod tests {
         }
     }
 
-    /// Builds an API failure whose body must never reach a reply.
-    fn api_error() -> Error {
-        Error::Api(http::ApiError::Status {
-            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            body: "secret body".to_owned(),
-        })
-    }
-
     #[test]
     fn formats_lookup_failures() {
         assert_eq!(lookup_reply(&Error::NotFound), "no results found");
-        assert_eq!(lookup_reply(&api_error()), "could not look up the business");
+        assert_eq!(
+            lookup_reply(&status_error::<Error>()),
+            "could not look up the business"
+        );
 
-        let reply = lookup_reply(&api_error());
+        let reply = lookup_reply(&status_error::<Error>());
 
         assert!(!reply.contains("secret body"), "{reply}");
     }
 
     #[test]
     fn api_failures_display_a_reply_grade_sentence() {
-        let error = api_error();
+        let error = status_error::<Error>();
 
-        assert_eq!(error.to_string(), "the trustpilot request failed");
-        assert!(!error.to_string().contains("secret body"));
-        assert!(
-            std::error::Error::source(&error).is_some(),
-            "the api failure stays in the source chain"
-        );
+        assert_reply_grade(&error, "the trustpilot request failed", "secret body");
     }
 
     #[test]
@@ -302,7 +295,10 @@ mod tests {
         // Note: contains IRC color codes
         assert_eq!(
             formatted,
-            "\x0310>\x0f\x02 Trustpilot:\x02\x0310 (\x0fCool Company\x0310): Score:\x0f 4.8\x0310/\x0f5.0\x0310 Reviews:\x0f 12,345\x0310 - https://dk.trustpilot.com/review/coolcompany.com"
+            format!(
+                "{}(\x0fCool Company\x0310): Score:\x0f 4.8\x0310/\x0f5.0\x0310 Reviews:\x0f 12,345\x0310 - https://dk.trustpilot.com/review/coolcompany.com",
+                irc::labeled_reply_prefix("Trustpilot")
+            )
         );
     }
 

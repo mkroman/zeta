@@ -18,6 +18,7 @@ rustls = ["coinmarketcap/rustls"]
 [dependencies]
 coinmarketcap = { workspace = true }
 humantime-serde.workspace = true
+plugins-shared = { workspace = true }
 rink-core = { workspace = true, features = ["bundle-files", "serde_json"] }
 serde.workspace = true
 tokio.workspace = true
