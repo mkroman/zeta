@@ -5,6 +5,8 @@ use super::*;
 
 use std::time::Instant;
 
+use crate::test_support::spawn_and_join;
+
 #[allow(clippy::redundant_closure_for_method_calls)] // a bare `Option::copied` is ambiguous
 fn cached_value(cache: &TtlCache<u8>) -> Option<u8> {
     cache.with_value(|value| value.copied())
@@ -54,13 +56,11 @@ async fn concurrent_misses_refresh_once() {
     let cache = Arc::new(cache_with(Duration::from_mins(1)));
     let refreshes = Arc::new(AtomicUsize::new(0));
 
-    let mut handles = Vec::new();
-
-    for _ in 0..8 {
+    let results = spawn_and_join(|| {
         let cache = Arc::clone(&cache);
         let refreshes = Arc::clone(&refreshes);
 
-        handles.push(tokio::spawn(async move {
+        async move {
             cache
                 .get_or_refresh(|| async {
                     refreshes.fetch_add(1, Ordering::SeqCst);
@@ -70,11 +70,12 @@ async fn concurrent_misses_refresh_once() {
                 })
                 .await
                 .unwrap()
-        }));
-    }
+        }
+    })
+    .await;
 
-    for handle in handles {
-        assert_eq!(handle.await.unwrap(), 7);
+    for result in results {
+        assert_eq!(result, 7);
     }
 
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);
@@ -138,13 +139,11 @@ async fn get_or_refresh_with_refreshes_once_for_concurrent_misses() {
     let cache = Arc::new(cache_with(Duration::from_mins(1)));
     let refreshes = Arc::new(AtomicUsize::new(0));
 
-    let mut handles = Vec::new();
-
-    for _ in 0..8 {
+    let results = spawn_and_join(|| {
         let cache = Arc::clone(&cache);
         let refreshes = Arc::clone(&refreshes);
 
-        handles.push(tokio::spawn(async move {
+        async move {
             cache
                 .get_or_refresh_with(|| async {
                     refreshes.fetch_add(1, Ordering::SeqCst);
@@ -154,11 +153,12 @@ async fn get_or_refresh_with_refreshes_once_for_concurrent_misses() {
                 })
                 .await
                 .unwrap()
-        }));
-    }
+        }
+    })
+    .await;
 
-    for handle in handles {
-        assert_eq!(handle.await.unwrap(), 7);
+    for result in results {
+        assert_eq!(result, 7);
     }
 
     assert_eq!(refreshes.load(Ordering::SeqCst), 1);

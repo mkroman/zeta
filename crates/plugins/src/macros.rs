@@ -132,6 +132,44 @@ macro_rules! define_bundled_plugin_enum {
 
 pub(crate) use define_bundled_plugin_enum;
 
+/// Expands the `match` body that forwards one [`Plugin`](::zeta_plugin::Plugin) method to the
+/// active variant.
+///
+/// The receiver and method arguments are passed in by the caller so their macro hygiene matches
+/// the enclosing method's parameters; each arm awaits the concrete plugin's future on the stack.
+macro_rules! forward_plugin_method {
+    (
+        $method:ident($receiver:tt, $ctx:ident, $client:ident, $event:ident);
+        $($feature:literal => $plugin_crate:ident::$plugin_type:ident as $plugin_name:ident),+ $(,)?
+    ) => {
+        match $receiver {
+            $(
+                #[cfg(feature = $feature)]
+                Self::$plugin_type(plugin) => {
+                    ::zeta_plugin::Plugin::$method(plugin, $ctx, $client, $event).await
+                }
+            )+
+            _ => ::core::result::Result::Ok(()),
+        }
+    };
+    (
+        $method:ident($receiver:tt, $ctx:ident, $client:ident);
+        $($feature:literal => $plugin_crate:ident::$plugin_type:ident as $plugin_name:ident),+ $(,)?
+    ) => {
+        match $receiver {
+            $(
+                #[cfg(feature = $feature)]
+                Self::$plugin_type(plugin) => {
+                    ::zeta_plugin::Plugin::$method(plugin, $ctx, $client).await
+                }
+            )+
+            _ => ::core::result::Result::Ok(()),
+        }
+    };
+}
+
+pub(crate) use forward_plugin_method;
+
 /// Implements [`Plugin`](::zeta_plugin::Plugin) for [`BundledPlugin`] by forwarding to the
 /// active variant.
 ///
@@ -151,15 +189,10 @@ macro_rules! impl_plugin_for_bundled_plugin {
             > + ::core::marker::Send
             + 'a {
                 async move {
-                    match self {
-                        $(
-                            #[cfg(feature = $feature)]
-                            Self::$plugin_type(plugin) => {
-                                ::zeta_plugin::Plugin::handle(plugin, ctx, client, event).await
-                            }
-                        )+
-                        _ => ::core::result::Result::Ok(()),
-                    }
+                    $crate::macros::forward_plugin_method!(
+                        handle(self, ctx, client, event);
+                        $($feature => $plugin_crate::$plugin_type as $plugin_name),+
+                    )
                 }
             }
 
@@ -172,15 +205,10 @@ macro_rules! impl_plugin_for_bundled_plugin {
             > + ::core::marker::Send
             + 'a {
                 async move {
-                    match self {
-                        $(
-                            #[cfg(feature = $feature)]
-                            Self::$plugin_type(plugin) => {
-                                ::zeta_plugin::Plugin::loaded(plugin, ctx, client).await
-                            }
-                        )+
-                        _ => ::core::result::Result::Ok(()),
-                    }
+                    $crate::macros::forward_plugin_method!(
+                        loaded(self, ctx, client);
+                        $($feature => $plugin_crate::$plugin_type as $plugin_name),+
+                    )
                 }
             }
 
@@ -193,15 +221,10 @@ macro_rules! impl_plugin_for_bundled_plugin {
             > + ::core::marker::Send
             + 'a {
                 async move {
-                    match self {
-                        $(
-                            #[cfg(feature = $feature)]
-                            Self::$plugin_type(plugin) => {
-                                ::zeta_plugin::Plugin::shutdown(plugin, ctx, client).await
-                            }
-                        )+
-                        _ => ::core::result::Result::Ok(()),
-                    }
+                    $crate::macros::forward_plugin_method!(
+                        shutdown(self, ctx, client);
+                        $($feature => $plugin_crate::$plugin_type as $plugin_name),+
+                    )
                 }
             }
         }

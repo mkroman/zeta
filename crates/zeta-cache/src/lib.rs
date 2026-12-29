@@ -12,6 +12,8 @@
 //! `zeta_cache::TtlCache` and `zeta_cache::TtlMap`.
 
 mod entry;
+#[cfg(test)]
+mod test_support;
 mod ttl_cache;
 mod ttl_map;
 
