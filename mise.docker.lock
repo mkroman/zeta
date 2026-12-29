@@ -3,19 +3,22 @@
 lockfile_version = 3
 
 [[tools."github:LukeMathWalker/cargo-chef"]]
-version = "0.1.78"
+version = "0.1.79"
 backend = "github:LukeMathWalker/cargo-chef"
-specifiers = ["0.1.78"]
+specifiers = ["v0.1.79"]
+unsupported_platforms = ["macos-arm64"]
 
 [tools."github:LukeMathWalker/cargo-chef"."platforms.linux-arm64"]
-checksum = "sha256:a47e13fba89c2895f5a5c3d0844acd2a5fd416eceb3a6f9dfb26e28155099f4e"
-url = "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-aarch64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/LukeMathWalker/cargo-chef/releases/assets/511166772"
+checksum = "sha256:cfde10d1fe6eef20d7cd8cf80e82164d55f097bda1b6019d5010863e85c39b39"
+checksum_source = "mise-versions"
+url = "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.79/cargo-chef-aarch64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/LukeMathWalker/cargo-chef/releases/assets/921523686"
 
 [tools."github:LukeMathWalker/cargo-chef"."platforms.linux-x64"]
-checksum = "sha256:70ef940ef90d04d122f0176fdb8d6c39069191b484a1eaa29b327370c2e1c3c0"
-url = "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.78/cargo-chef-x86_64-unknown-linux-gnu.tar.xz"
-url_api = "https://api.github.com/repos/LukeMathWalker/cargo-chef/releases/assets/511166776"
+checksum = "sha256:058db8a8d2e1f1948398319954d8793ca87f3cf917793b84fa482aaf1f895789"
+checksum_source = "mise-versions"
+url = "https://github.com/LukeMathWalker/cargo-chef/releases/download/v0.1.79/cargo-chef-x86_64-unknown-linux-gnu.tar.xz"
+url_api = "https://api.github.com/repos/LukeMathWalker/cargo-chef/releases/assets/921523740"
 
 [[tools."github:rust-secure-code/cargo-auditable"]]
 version = "0.7.8"
