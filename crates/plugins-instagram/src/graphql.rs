@@ -140,15 +140,14 @@ pub(crate) async fn fetch_session(
     }
 
     let response = zeta_http::emulated::send(request).await?;
+    let (headers, body) = zeta_http::emulated::text_with_headers(response).await?;
 
-    let csrf = response
-        .headers()
+    let csrf = headers
         .get_all(SET_COOKIE)
         .iter()
         .filter_map(|cookie| cookie.to_str().ok())
         .find_map(extract_csrftoken);
 
-    let body = response.text().await?;
     let lsd = extract_lsd_token(&body).ok_or(Error::MissingLsdToken)?;
 
     Ok(SessionTokens {
