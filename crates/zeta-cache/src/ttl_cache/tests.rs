@@ -178,48 +178,6 @@ async fn get_or_refresh_surfacing_errors_without_caching() {
 }
 
 #[tokio::test]
-async fn get_stale_returns_the_stored_value_regardless_of_freshness() {
-    let cache = cache_with(Duration::from_mins(1));
-
-    assert_eq!(cache.get_stale(), None);
-
-    cache
-        .get_or_refresh(|| async { Ok::<_, ()>(7) })
-        .await
-        .unwrap();
-    assert_eq!(cache.get_stale(), Some(7));
-
-    // Expire the entry directly, so the test does not depend on wall-clock timing.
-    let mut entry = cache.entry.load_full().expect("cache is populated");
-    Arc::make_mut(&mut entry).expires_at = Instant::now();
-    cache.entry.store(Some(entry));
-
-    assert_eq!(cache.get(), None);
-    assert_eq!(cache.get_stale(), Some(7));
-}
-
-#[tokio::test]
-async fn is_populated_reports_whether_an_entry_is_stored() {
-    let cache = cache_with(Duration::from_mins(1));
-
-    assert!(!cache.is_populated());
-
-    cache
-        .get_or_refresh(|| async { Ok::<_, ()>(7) })
-        .await
-        .unwrap();
-    assert!(cache.is_populated());
-
-    // Expire the entry directly, so the test does not depend on wall-clock timing.
-    let mut entry = cache.entry.load_full().expect("cache is populated");
-    Arc::make_mut(&mut entry).expires_at = Instant::now();
-    cache.entry.store(Some(entry));
-
-    assert!(cache.is_populated());
-    assert_eq!(cache.get(), None);
-}
-
-#[tokio::test]
 async fn expires_after_the_ttl() {
     let cache = TtlCache::new(Duration::ZERO);
     cache.entry.store(Some(Arc::new(Entry {

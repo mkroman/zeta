@@ -57,12 +57,6 @@ impl<T> TtlCache<T> {
         access(entry.as_ref().map(|entry| &entry.value))
     }
 
-    /// Returns whether the cache holds any entry, fresh or stale.
-    #[must_use]
-    pub fn is_populated(&self) -> bool {
-        self.entry.load().is_some()
-    }
-
     /// Returns whether the cache holds a value that has not expired.
     fn is_fresh(&self) -> bool {
         let entry = self.entry.load();
@@ -72,8 +66,7 @@ impl<T> TtlCache<T> {
 
     /// Returns a clone of the cached value when it is fresh.
     ///
-    /// Unlike [`TtlCache::with_value`] and [`TtlCache::get_stale`], a stale value is not
-    /// returned.
+    /// Unlike [`TtlCache::with_value`], a stale value is not returned.
     #[must_use]
     #[allow(clippy::redundant_closure_for_method_calls)] // a bare `Option::cloned` is ambiguous
     pub fn get(&self) -> Option<T>
@@ -86,20 +79,6 @@ impl<T> TtlCache<T> {
             .as_ref()
             .filter(|entry| entry.is_fresh())
             .map(|entry| entry.value.clone())
-    }
-
-    /// Returns a clone of the cached value, whether it is fresh or stale.
-    ///
-    /// Unlike [`TtlCache::get`], an expired value is returned; this is the owned counterpart of
-    /// [`TtlCache::with_value`].
-    #[must_use]
-    pub fn get_stale(&self) -> Option<T>
-    where
-        T: Clone,
-    {
-        let entry = self.entry.load();
-
-        entry.as_ref().map(|entry| entry.value.clone())
     }
 
     /// Returns the cached value when it is fresh, refreshing through `refresh` otherwise.

@@ -6,7 +6,7 @@ use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tracing::{Level, debug};
+use tracing::debug;
 use zeta_http::json;
 use zeta_http::{ApiError, ClientOptions, HttpClient};
 
@@ -224,9 +224,7 @@ impl Client {
     ) -> Result<T, Error> {
         let request = self.http.get(format!("{}{path}", self.base)).query(query);
 
-        let response = zeta_http::send_at(request, Level::DEBUG)
-            .await
-            .map_err(Error::Request)?;
+        let response = zeta_http::send(request).await.map_err(Error::Request)?;
         // A `400 Bad Request` is how the API reports an unknown coin or bad query, so it is an
         // expected miss (logged at debug) rather than an unexpected warning.
         let text = zeta_http::parse_text_with_expected(response, &[StatusCode::BAD_REQUEST])
@@ -242,7 +240,7 @@ impl Client {
                 other => Error::Api(format!("unexpected response error: {other}")),
             })?;
 
-        json::from_str_with_level(&text, Level::DEBUG).map_err(Error::Deserialize)
+        json::from_str(&text).map_err(Error::Deserialize)
     }
 }
 

@@ -10,7 +10,7 @@ use std::fmt;
 use std::ops::Deref;
 use std::time::Duration;
 
-use tracing::{Instrument, Level, Span, info_span};
+use tracing::{Instrument, Span, info_span};
 use zeta_url::RedactedUrlRef;
 
 #[cfg(feature = "http")]
@@ -110,20 +110,6 @@ pub(crate) fn client_span(
 
 /// Sends `request` inside an `http.client` span and returns the response.
 ///
-/// Equivalent to [`send_at`] with [`Level::ERROR`]: a failed send is logged at error level.
-///
-/// # Errors
-///
-/// Returns the [`RequestError`] of the failed send, with its URL redacted.
-#[inline]
-pub fn send(
-    request: reqwest::RequestBuilder,
-) -> BoxFuture<'static, Result<reqwest::Response, RequestError>> {
-    send_at(request, Level::ERROR)
-}
-
-/// Sends `request` inside an `http.client` span, logging a failed send at `level`.
-///
 /// The span starts before the request is executed, so it covers name resolution, connect, TLS,
 /// the time to first byte and — through the `ClientSpan` stored in the response — the body
 /// read and parse. It carries the OpenTelemetry client attributes — `otel.kind`,
@@ -132,11 +118,12 @@ pub fn send(
 /// exported as `http.client`: the method is an attribute, and a method-only name would hide the
 /// operation the call belongs to; the caller's span in the trace says what is being fetched.
 ///
-/// A failed send is logged once inside the span — with `url.full` (the request URL without its
-/// query, fragment, or userinfo), `error.type`, and the error's full rendering — before the
-/// error comes back as a [`RequestError`]: these APIs carry their key in the query string, and
-/// the error reaches `Display` (and `Debug`) in plugin and dispatcher logs, while a log line
-/// still needs to say which request failed and why. The failure is logged at `level`.
+/// A failed send is logged once at warn level inside the span — with `url.full` (the request
+/// URL without its query, fragment, or userinfo), `error.type`, and the error's full rendering —
+/// before the error comes back as a [`RequestError`]: these APIs carry their key in the query
+/// string, and the error reaches `Display` (and `Debug`) in plugin and dispatcher logs, while a
+/// log line still needs to say which request failed and why. A transport failure is handled by
+/// the operation that receives the error and is unexpected, so it is a warning.
 ///
 /// # Errors
 ///
@@ -146,9 +133,8 @@ pub fn send(
 /// LTO the compiler otherwise clones the request-build and span state machine into each caller.
 /// The box allocates once per request, which is negligible next to the round trip it awaits.
 #[inline(never)]
-pub fn send_at(
+pub fn send(
     request: reqwest::RequestBuilder,
-    level: Level,
 ) -> BoxFuture<'static, Result<reqwest::Response, RequestError>> {
     Box::pin(async move {
         let (client, request) = request.build_split();
@@ -156,7 +142,7 @@ pub fn send_at(
             Ok(request) => request,
             // A request that cannot be built never reaches the network, so there is nothing for a
             // client span to measure; the log still names the URL when the error carries one.
-            Err(error) => return Err(RequestError::from(error).logged(level)),
+            Err(error) => return Err(RequestError::from(error).logged()),
         };
 
         let span = client_span(Some(request.method()), request.url(), None);
@@ -179,7 +165,7 @@ pub fn send_at(
 
                 // Logged inside the span: the event marks the span as failed and is exported with
                 // its attributes, also when the caller has no enabled span of its own.
-                Err(span.in_scope(|| error.logged(level)))
+                Err(span.in_scope(|| error.logged()))
             }
         }
     })

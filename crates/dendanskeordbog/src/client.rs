@@ -93,9 +93,7 @@ impl Client {
             .client
             .get(QUERY_URL)
             .query(&[(QUERY_WORD_PARAM, word)]);
-        let response = zeta_http::send_at(request, tracing::Level::DEBUG)
-            .await
-            .map_err(Error::Request)?;
+        let response = zeta_http::send(request).await.map_err(Error::Request)?;
 
         let body = zeta_http::parse_text(response)
             .await

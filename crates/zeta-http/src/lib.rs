@@ -14,8 +14,6 @@
 mod client;
 mod config;
 mod error;
-#[cfg(any(feature = "request", feature = "http", feature = "emulated"))]
-mod logging;
 #[cfg(feature = "http")]
 mod redirect;
 #[cfg(feature = "http")]
@@ -55,11 +53,11 @@ pub use error::WreqError;
 pub(crate) use uri::RedactedUriRef;
 
 #[cfg(any(feature = "request", feature = "http"))]
-pub use client::{HttpClient, client_builder, send, send_at, try_build};
+pub use client::{HttpClient, client_builder, send, try_build};
 #[cfg(feature = "http")]
 pub use client::{build_client, builder};
 #[cfg(feature = "http")]
-pub use redirect::{RedirectError, redirect_location, redirect_location_at};
+pub use redirect::{RedirectError, redirect_location};
 #[cfg(feature = "http")]
 pub use response::{
     ApiError, LOGGED_BODY_LENGTH, get_json, get_json_or_404, get_text, parse_response,

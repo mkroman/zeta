@@ -1,17 +1,18 @@
 //! Client for the Reddit API.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use secrecy::{ExposeSecret as _, SecretString};
+use secrecy::SecretString;
 use serde_json::Error as JsonError;
 use serde_path_to_error::Error as ErrorWithSerdePath;
-use tracing::{Level, debug, instrument, trace};
+use tracing::{debug, instrument, trace};
 use url::Url;
 use zeta_http::json;
 use zeta_http::oauth::Credentials;
-use zeta_http::{ApiError, RedirectError, redirect_location_at};
+use zeta_http::{ApiError, RedirectError, redirect_location};
 use zeta_url::RedactedUrl;
 
 use crate::urls::{classify_reddit_url, is_id, is_image_path, is_subreddit, is_username};
@@ -90,8 +91,7 @@ impl Client {
 
         debug!(reddit.client.id = %client_id, "using client id");
 
-        let credentials =
-            Credentials::new(http, TOKEN_URL, client_id, client_secret.expose_secret());
+        let credentials = Credentials::new(http, TOKEN_URL, client_id, client_secret);
 
         Ok(Self { credentials })
     }
@@ -99,10 +99,22 @@ impl Client {
     /// Builds the token request for the Reddit client-credentials grant, authenticating the
     /// application with a Basic authorization header.
     fn token_grant(client: &reqwest::Client, credentials: &Credentials) -> reqwest::RequestBuilder {
+        debug!("access token expired or missing, requesting new token");
+
         client
             .post(TOKEN_URL)
             .basic_auth(credentials.client_id(), Some(credentials.client_secret()))
             .body("grant_type=client_credentials")
+    }
+
+    /// Returns a valid access token, requesting a new one through the client-credentials grant
+    /// when the cached token is missing or about to expire.
+    #[instrument(name = "reddit.auth", skip_all)]
+    async fn access_token(&self) -> Result<Arc<str>, Error> {
+        self.credentials
+            .access_token_shared(Self::token_grant)
+            .await
+            .map_err(Error::from)
     }
 
     /// Sends the request and parses its JSON body into an [`Item`].
@@ -118,16 +130,18 @@ impl Client {
         request: reqwest::RequestBuilder,
         on_parse: fn(ErrorWithSerdePath<JsonError>) -> Error,
     ) -> Result<Option<Item>, Error> {
-        let response = zeta_http::send_at(request, Level::DEBUG)
-            .await
-            .map_err(Error::Reqwest)?;
+        let response = zeta_http::send(request).await.map_err(Error::Reqwest)?;
+
+        // A 404 is a miss, not a failure: classify it before reading the body so a truncated
+        // error response cannot turn a missing submission into a request failure.
+        if response.status() == StatusCode::NOT_FOUND {
+            debug!("resource not found");
+
+            return Ok(None);
+        }
 
         let text = match zeta_http::parse_text(response).await {
             Ok(text) => text,
-            Err(ApiError::Status {
-                status: StatusCode::NOT_FOUND,
-                ..
-            }) => return Ok(None),
             Err(ApiError::Status { status, .. }) => return Err(Error::Http(status)),
             Err(ApiError::Request(error)) => return Err(Error::Reqwest(error)),
             // `parse_text` only returns `Status` or `Request`; `Deserialize` and any future
@@ -138,7 +152,7 @@ impl Client {
 
         trace!("response is ok, parsing response");
 
-        let item = json::from_str_with_level(&text, Level::DEBUG).map_err(on_parse)?;
+        let item = json::from_str(&text).map_err(on_parse)?;
 
         Ok(Some(item))
     }
@@ -150,10 +164,7 @@ impl Client {
     ///
     /// Returns an error if the access token cannot be obtained.
     async fn authorized_get(&self, path: &str) -> Result<reqwest::RequestBuilder, Error> {
-        let access_token = self
-            .credentials
-            .access_token_shared(Self::token_grant)
-            .await?;
+        let access_token = self.access_token().await?;
 
         Ok(self
             .credentials
@@ -307,11 +318,11 @@ impl Client {
 
     /// Follows a shortened link's redirect and classifies its target.
     async fn resolve_short_url(&self, url: &str) -> Result<Link, Error> {
-        let location = redirect_location_at(self.credentials.client().head(url), Level::DEBUG)
+        let location = redirect_location(self.credentials.client().head(url))
             .await
             .map_err(|error| match error {
-                // `zeta_http::redirect_location_at` already logged the failed request at debug
-                // level inside its span, matching the client's other request failures.
+                // `zeta_http::redirect_location` already logged the failed request at warn
+                // level inside its span.
                 RedirectError::Request(error) => Error::Reqwest(error),
                 other => Error::InvalidRedirect(other),
             })?;

@@ -11,6 +11,7 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
+use secrecy::{ExposeSecret as _, SecretString};
 use serde::Deserialize;
 use tracing::debug;
 use zeta_cache::TtlCache;
@@ -68,9 +69,8 @@ impl TokenCache {
     ///
     /// When `refresh` obtains the token through [`crate::get_json`], as
     /// [`Credentials::access_token_shared`] does, token-endpoint request and parse failures
-    /// are already logged at error level inside the token request's `http.client` span:
-    /// token acquisition failing is unexpected. Callers should treat such an error as already
-    /// logged instead of emitting a second failure line for it.
+    /// are already logged inside the token request's `http.client` span. Callers should treat
+    /// such an error as already logged instead of emitting a second failure line for it.
     pub async fn get_shared<E, F, R>(&self, refresh: R) -> Result<Arc<str>, E>
     where
         R: FnOnce() -> F + Send,
@@ -119,7 +119,7 @@ pub struct Credentials {
     /// The application client id.
     client_id: String,
     /// The application client secret.
-    client_secret: String,
+    client_secret: SecretString,
     /// The cached access token.
     token: TokenCache,
 }
@@ -142,7 +142,7 @@ impl Credentials {
         client: reqwest::Client,
         auth_url: impl Into<String>,
         client_id: impl Into<String>,
-        client_secret: impl Into<String>,
+        client_secret: impl Into<SecretString>,
     ) -> Self {
         Self {
             client,
@@ -168,7 +168,7 @@ impl Credentials {
     /// Returns the application client secret, needed to authenticate the grant.
     #[must_use]
     pub fn client_secret(&self) -> &str {
-        &self.client_secret
+        self.client_secret.expose_secret()
     }
 
     /// Returns a valid access token as a shared string, requesting a new one through the
@@ -186,9 +186,9 @@ impl Credentials {
     /// parsed.
     ///
     /// The token request goes through [`crate::get_json`], which logs request and parse
-    /// failures at error level (token acquisition failing is unexpected) inside the token
-    /// request's `http.client` span. Callers should treat an `Auth`/`ApiError` from this
-    /// method as already logged and not emit a second log line for it.
+    /// failures through the shared HTTP helpers inside the token request's `http.client`
+    /// span. Callers should treat an `Auth`/`ApiError` from this method as already logged and
+    /// not emit a second log line for it.
     pub async fn access_token_shared(
         &self,
         grant: impl FnOnce(&reqwest::Client, &Self) -> reqwest::RequestBuilder + Send,

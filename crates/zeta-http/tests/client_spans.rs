@@ -12,15 +12,15 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use tracing::Instrument;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
-use tracing::{Instrument, Level};
 use tracing_subscriber::layer::{Context as LayerContext, Layer};
 use tracing_subscriber::prelude::*;
 
 use zeta_http::{
     ApiError, RedirectError, get_json, get_text, parse_response, parse_text,
-    parse_text_with_expected, redirect_location, redirect_location_at, send, send_at,
+    parse_text_with_expected, redirect_location, send,
 };
 use zeta_test_support::wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use zeta_test_support::{LogBuffer, refused_address};
@@ -276,6 +276,13 @@ async fn send_logs_a_query_free_url_and_returns_a_redacted_error() {
     // The boundary line carries the classified failure, the redacted URL and the cause.
     assert!(logged.contains("error.type"), "{logged}");
     assert!(logged.contains("connection_error"), "{logged}");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed send is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!failure.contains("ERROR"), "{failure}");
+
     // The span's event carries the source chain's cross-platform connect link; the OS
     // wording below it differs per kernel.
     assert!(logged.contains("client error (Connect)"), "{logged}");
@@ -285,42 +292,6 @@ async fn send_logs_a_query_free_url_and_returns_a_redacted_error() {
     assert!(!error.to_string().contains("secret"), "{error}");
     assert!(!error.full().contains("secret"), "{error}");
     assert!(!format!("{error:?}").contains("secret"), "{error:?}");
-}
-
-#[tokio::test]
-async fn send_at_logs_the_failure_at_the_requested_level() {
-    let address = refused_address();
-    let request = || reqwest::Client::new().get(format!("http://{address}/?key=secret"));
-
-    let (buffer, guard) = capture_logs();
-    let _ = send_at(request(), Level::DEBUG)
-        .await
-        .expect_err("nothing listens on that address");
-    drop(guard);
-
-    let logged =
-        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
-    let failure = logged
-        .lines()
-        .find(|line| line.contains("request failed"))
-        .expect("the failed send is logged");
-    assert!(failure.contains("DEBUG"), "{logged}");
-    assert!(!failure.contains("ERROR"), "{logged}");
-    assert!(!logged.contains("key=secret"), "{logged}");
-
-    let (buffer, guard) = capture_logs();
-    let _ = send(request())
-        .await
-        .expect_err("nothing listens on that address");
-    drop(guard);
-
-    let logged =
-        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
-    let failure = logged
-        .lines()
-        .find(|line| line.contains("request failed"))
-        .expect("the failed send is logged");
-    assert!(failure.contains("ERROR"), "{logged}");
 }
 
 /// Starts a one-shot raw TCP server that answers one request with `status_line`, promises 1024
@@ -397,7 +368,7 @@ async fn parse_response_logs_the_status_even_when_the_body_read_fails() {
 }
 
 #[tokio::test]
-async fn a_success_body_read_failure_is_logged_at_debug_with_a_redacted_url() {
+async fn a_success_body_read_failure_is_logged_at_warn_with_a_redacted_url() {
     let address = truncated_body_address("200 OK");
 
     let (buffer, guard) = capture_logs();
@@ -416,13 +387,41 @@ async fn a_success_body_read_failure_is_logged_at_debug_with_a_redacted_url() {
         .lines()
         .find(|line| line.contains("request failed"))
         .expect("the failed body read is logged");
-    assert!(failure.contains("DEBUG"), "{failure}");
+    assert!(failure.contains("WARN"), "{failure}");
     assert!(!failure.contains("ERROR"), "{failure}");
     assert!(failure.contains("url.full"), "{failure}");
     assert!(failure.contains(&format!("http://{address}/")), "{failure}");
     assert!(failure.contains("error.type"), "{failure}");
     assert!(failure.contains("exception.message"), "{failure}");
     assert!(!logged.contains("token=secret"), "{logged}");
+}
+
+#[tokio::test]
+async fn an_expected_status_body_read_failure_is_logged_at_warn() {
+    let address = truncated_body_address("400 Bad Request");
+
+    let (buffer, guard) = capture_logs();
+
+    let response = reqwest::Client::new()
+        .get(format!("http://{address}/?key=secret"))
+        .send()
+        .await
+        .expect("response");
+    let error = parse_text_with_expected(response, &[reqwest::StatusCode::BAD_REQUEST])
+        .await
+        .expect_err("the body read must fail");
+    drop(guard);
+
+    assert!(matches!(error, ApiError::Request(_)), "{error:?}");
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed body read on an expected status is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!logged.contains("key=secret"), "{logged}");
 }
 
 #[tokio::test]
@@ -512,28 +511,9 @@ async fn an_unexpected_status_is_logged_at_warn() {
 }
 
 #[tokio::test]
-async fn redirect_location_at_logs_a_failed_probe_at_the_requested_level() {
+async fn redirect_location_logs_a_failed_probe_at_warn_with_a_redacted_url() {
     let address = refused_address();
     let request = || reqwest::Client::new().get(format!("http://{address}/?token=secret"));
-
-    let (buffer, guard) = capture_logs();
-    let error = redirect_location_at(request(), Level::DEBUG)
-        .await
-        .expect_err("nothing listens on that address");
-    drop(guard);
-
-    assert!(matches!(error, RedirectError::Request(_)), "{error:?}");
-
-    let logged =
-        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
-    let failure = logged
-        .lines()
-        .find(|line| line.contains("request failed"))
-        .expect("the failed redirect probe is logged");
-    assert!(failure.contains("DEBUG"), "{failure}");
-    assert!(!failure.contains("ERROR"), "{failure}");
-    assert!(failure.contains(&format!("http://{address}/")), "{failure}");
-    assert!(!logged.contains("token=secret"), "{logged}");
 
     let (buffer, guard) = capture_logs();
     let error = redirect_location(request())
@@ -549,7 +529,10 @@ async fn redirect_location_at_logs_a_failed_probe_at_the_requested_level() {
         .lines()
         .find(|line| line.contains("request failed"))
         .expect("the failed redirect probe is logged");
-    assert!(failure.contains("ERROR"), "{failure}");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!failure.contains("ERROR"), "{failure}");
+    assert!(failure.contains(&format!("http://{address}/")), "{failure}");
+    assert!(!logged.contains("token=secret"), "{logged}");
 }
 
 #[tokio::test]

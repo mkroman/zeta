@@ -6,7 +6,7 @@
 //! request and the body read.
 
 use serde::de::DeserializeOwned;
-use tracing::{Instrument, Level, Span, debug, error, warn};
+use tracing::{Instrument, Span, debug, error, warn};
 use zeta_utils::text::TruncatableExt;
 
 use crate::client::{ClientSpan, client_span, send};
@@ -79,7 +79,7 @@ fn log_status(
     expected_statuses: &[reqwest::StatusCode],
 ) {
     let not_found = status == reqwest::StatusCode::NOT_FOUND;
-    let expected = not_found || expected_statuses.contains(&status);
+    let expected = is_expected_status(status, expected_statuses);
 
     if !expected && record_error_type {
         Span::current().record("error.type", tracing::field::display(status.as_u16()));
@@ -111,13 +111,23 @@ fn log_status(
     }
 }
 
+/// Whether `status` is an expected miss: `404 Not Found` or one of the statuses an API
+/// explicitly lists as expected.
+fn is_expected_status(
+    status: reqwest::StatusCode,
+    expected_statuses: &[reqwest::StatusCode],
+) -> bool {
+    status == reqwest::StatusCode::NOT_FOUND || expected_statuses.contains(&status)
+}
+
 /// Wraps a failed body read as an [`ApiError`] and records its [`error.type`] on the response
 /// span this read happens inside.
 ///
-/// `log_failure` logs the failed read at debug level when the status was a success: a body
-/// read that fails after a `200 OK` would otherwise reach the logs only as span attributes.
-/// For a non-success response the status line already reports the failure, so the read is not
-/// logged a second time.
+/// `log_failure` logs the failed read at warn level when the status was a success or an
+/// expected miss: a body read that fails after a `200 OK` has no status line of its own, and a
+/// miss is only logged at debug, so either would otherwise reach the logs without a visible
+/// failure line. For an unexpected non-success status the status line already reports the
+/// failure at warn or error level, so the read is not logged a second time.
 ///
 /// [`error.type`]: https://opentelemetry.io/docs/specs/semconv/registry/attributes/error/
 fn body_error(error: reqwest::Error, log_failure: bool) -> ApiError {
@@ -125,19 +135,16 @@ fn body_error(error: reqwest::Error, log_failure: bool) -> ApiError {
 
     Span::current().record("error.type", error.error_type());
 
-    let error = if log_failure {
-        error.logged(Level::DEBUG)
-    } else {
-        error
-    };
+    let error = if log_failure { error.logged() } else { error };
 
     ApiError::Request(error)
 }
 
 /// Reads the body of `response`, reporting a failed read as an [`ApiError::Request`].
 ///
-/// `log_failure` is passed to [`body_error`]: true for a success status whose body read has
-/// no other failure line, false for a non-success status that already reports itself.
+/// `log_failure` is passed to [`body_error`]: true when the status is a success or an expected
+/// miss whose status line is only debug, false for an unexpected non-success status that
+/// already reports itself.
 ///
 /// Outlined on purpose: every `parse_response::<T>` instantiation awaits this, and with LTO
 /// the compiler otherwise clones the body-read coroutine poll into each one. The caller
@@ -189,7 +196,7 @@ fn read_success(
 
                 // The caller re-enters the same span for the parse; cloning the handle keeps it
                 // open until then without running an await while it is entered. A failed read
-                // has no status line of its own, so it is logged here at debug level.
+                // has no status line of its own, so it is logged here at warn level.
                 let body = read_body(response, true).await?;
 
                 return Ok((body, span));
@@ -198,8 +205,10 @@ fn read_success(
             // Report the status even when its body cannot be read: the status is known before
             // the read, and without this line the response would reach the logs only as span
             // attributes. `body_error` records `error.type` first, so the event carries it too,
-            // and the status line is the only log line for the failed read.
-            let body = match read_body(response, false).await {
+            // and the status line is the only log line for the failed read unless the status is
+            // an expected miss (logged at debug), in which case the failed read logs itself.
+            let expected_status = is_expected_status(status, expected);
+            let body = match read_body(response, expected_status).await {
                 Ok(body) => body,
                 Err(error) => {
                     log_status(status, None, false, expected);
@@ -270,7 +279,8 @@ pub async fn parse_text(response: reqwest::Response) -> Result<String, ApiError>
 /// response body; a status listed in `expected` is just logged at debug level with the
 /// truncated body instead of at warn/error, and does not record `error.type` on the client
 /// span. This is for APIs that map a status such as `400 Bad Request` to a domain miss (e.g. an
-/// unknown coin) rather than an unexpected failure.
+/// unknown coin) rather than an unexpected failure. Expected statuses are classified here only;
+/// they have a fixed debug log level rather than taking a logging level from the caller.
 ///
 /// # Errors
 ///

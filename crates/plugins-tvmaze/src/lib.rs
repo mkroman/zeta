@@ -17,6 +17,7 @@ use zeta_plugin::irc::{
     RESET, emphasized, labeled_reply, labeled_reply_with_subject, send_lookup_reply,
 };
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
+use zeta_url::RedactedUrl;
 use zeta_utils::duration::DistanceInWordsExt;
 
 /// The single-search endpoint shows are looked up against.
@@ -174,6 +175,10 @@ impl Tvmaze {
     #[instrument(name = "tvmaze.search", skip_all, fields(search.query = %name))]
     pub async fn single_search(&self, name: &str) -> Result<Show, Error> {
         let url = Self::build_search_url(name);
+        debug!(
+            url.full = %RedactedUrl::from_url(&url),
+            "requesting single search"
+        );
 
         let show = http::get_json_or_404(self.client.get(url), Error::NotFound).await?;
 

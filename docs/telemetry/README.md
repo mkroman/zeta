@@ -112,14 +112,12 @@ the disconnect reason, but no messaging attributes, because a server `ERROR` is 
   every level up the stack.
 - An `error!` event inside a span marks the span failed.
 - The default filter is defined in `crates/zeta/src/telemetry.rs`:
-  `zeta=info,plugins=info,zeta_http::error=debug,zeta_http::json=debug`
-  - `zeta=info` covers host/runtime spans and logs; `plugins=info` keeps plugin spans (and
-    their HTTP/DNS/S3 children) in the export.
-  - The client crates' request-failure and response-parse lines live in
-    `zeta_http::error::request` and `zeta_http::json`, so exactly those two targets
-    are enabled at debug rather than all of `zeta_http=debug`. Per-operation and
-    response-parse debug detail from the client crates is not enabled by default; opt in
-    per crate via `RUST_LOG` (e.g. `RUST_LOG=…,kagi=debug,reddit=debug`).
+  `zeta=info,plugins=info,reddit=debug,dendanskeordbog=debug,kagi=debug,coinmarketcap=debug`
+  - `zeta=info` covers host/runtime spans and logs, including the shared HTTP transport
+    warnings and parse errors in `zeta_http::error::request` and `zeta_http::json`.
+  - `plugins=info` keeps plugin spans (and their HTTP/DNS/S3 children) in the export.
+  - The client crate directives keep their per-operation debug events and spans visible;
+    narrow or override them with `RUST_LOG` (e.g. `RUST_LOG=info,plugins=info`).
 - Override with `RUST_LOG`, e.g. `RUST_LOG=info,plugins=debug,zeta=debug` for per-operation
   detail. `RUST_LOG` replaces the default filter entirely.
 

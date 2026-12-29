@@ -9,7 +9,7 @@ use reqwest::header::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Mutex;
-use tracing::{Level, debug};
+use tracing::debug;
 
 use crate::{
     BASE_URL, ClientOptions, Error, HTTP_TIMEOUT, ImageResult, LANGUAGE, SESSION_DURATION,
@@ -162,9 +162,7 @@ impl Client {
         let req = self.document_request(token_url.as_str());
         debug!("requesting session cookies");
 
-        let res = zeta_http::send_at(req, Level::DEBUG)
-            .await
-            .map_err(Error::RequestSession)?;
+        let res = zeta_http::send(req).await.map_err(Error::RequestSession)?;
         if !res.headers().contains_key(SET_COOKIE) {
             return Err(Error::SessionCookies);
         }
@@ -172,9 +170,7 @@ impl Client {
         // Request the main page to receive a nonce for the first stream request.
         debug!("requesting nonce");
         let req = self.document_request(BASE_URL);
-        let res = zeta_http::send_at(req, Level::DEBUG)
-            .await
-            .map_err(Error::RequestNonce)?;
+        let res = zeta_http::send(req).await.map_err(Error::RequestNonce)?;
         let body = zeta_http::parse_text(res).await.map_err(Error::ReadNonce)?;
 
         extract_nonce(&body).ok_or(Error::Nonce)
@@ -247,9 +243,7 @@ impl Client {
         };
 
         debug!(kagi.endpoint = %endpoint, "connecting to stream");
-        let res = zeta_http::send_at(req, Level::DEBUG)
-            .await
-            .map_err(Error::StreamRequest)?;
+        let res = zeta_http::send(req).await.map_err(Error::StreamRequest)?;
         let body = zeta_http::parse_text(res)
             .await
             .map_err(stream_body_error)?;

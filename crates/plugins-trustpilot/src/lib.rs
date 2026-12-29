@@ -19,6 +19,7 @@ use zeta_http::reqwest;
 use zeta_plugin::irc;
 use zeta_plugin::irc::{emphasized, labeled_reply, plain_reply, send_lookup_reply};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin, resolve_secret};
+use zeta_url::RedactedUrl;
 use zeta_utils::text::format_number;
 
 /// The business-unit search endpoint reviews are looked up against.
@@ -178,7 +179,11 @@ impl Trustpilot {
     async fn search(&self, query: &str) -> Result<BusinessUnit, Error> {
         let params = [("name", query)];
 
-        debug!(?params, "searching trustpilot");
+        debug!(
+            url.full = %RedactedUrl::from_unparsed(FIND_URL),
+            ?params,
+            "searching trustpilot"
+        );
 
         let request = self
             .client
