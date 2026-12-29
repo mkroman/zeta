@@ -14,8 +14,7 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-use zeta_plugin::irc::MAX_LISTING_LENGTH;
-use zeta_plugin::irc::PLAIN_REPLY_PREFIX;
+use zeta_plugin::irc::{MAX_LISTING_LENGTH, PLAIN_REPLY_PREFIX, append_rendered_within_budget};
 
 use self::grouping::GroupedEntries;
 use self::render::SUFFIX;
@@ -39,26 +38,19 @@ const ENTRY_BUDGET: usize = REPLY_BUDGET - SUFFIX.len();
 /// grouped sequence's codepoint list is budgeted the same way.
 pub(crate) fn unicode_details(args: &str) -> String {
     let mut message = String::with_capacity(REPLY_BUDGET);
-    let mut entry = String::with_capacity(ENTRY_BUDGET);
     let mut name = String::new();
-    let mut truncated = false;
 
     // Entries are grouped and rendered one at a time: rendering is what costs, so it stops as
     // soon as the next entry cannot fit, and the grouping never buffers the whole input.
     // `SUFFIX` is reserved exactly as `append_entries_with_more` would.
-    for (appended, item) in GroupedEntries::new(args).enumerate() {
-        item.render_into(&mut entry, &mut name);
-        let separator = if appended == 0 { "" } else { ", " };
-        if appended > 0
-            && message.len() + separator.len() + entry.len() + SUFFIX.len() > REPLY_BUDGET
-        {
-            truncated = true;
-            break;
-        }
-
-        message.push_str(separator);
-        message.push_str(&entry);
-    }
+    let (_, truncated) = append_rendered_within_budget(
+        &mut message,
+        GroupedEntries::new(args),
+        ", ",
+        REPLY_BUDGET,
+        SUFFIX.len(),
+        |item, entry| item.render_into(entry, &mut name),
+    );
 
     if truncated {
         message.push_str(SUFFIX);
