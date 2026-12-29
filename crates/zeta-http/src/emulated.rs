@@ -1,8 +1,9 @@
-//! Client building for anti-bot-protected sites.
+//! Client building and request helpers for anti-bot-protected sites.
 //!
 //! These are fetched with [`wreq`] browser emulation: plain `reqwest` gets TLS-fingerprinted by
 //! them regardless of headers. Built behind the `emulated` feature, which the anti-bot-protected
-//! plugins enable.
+//! plugins enable. [`send`] opens the `http.client` span; [`text`] and [`text_with_headers`]
+//! read the response body inside it.
 
 use tracing::{Instrument, Span, info_span};
 use wreq::header::{ACCEPT_ENCODING, HeaderMap, HeaderValue, InvalidHeaderValue, USER_AGENT};
@@ -81,6 +82,31 @@ pub async fn send(request: wreq::RequestBuilder) -> Result<wreq::Response, Respo
 /// the body cannot be read.
 pub async fn text(request: wreq::RequestBuilder) -> Result<String, ResponseError> {
     let response = send(request).await?;
+
+    read_text(response).await
+}
+
+/// Returns `(headers, body)`: the response headers and the body of the successful response read
+/// as text.
+///
+/// The headers are cloned before the response is consumed, so a header such as `Set-Cookie`
+/// remains available alongside the text. The body text is read inside the `http.client` span of
+/// the request that produced `response`, and a read failure records `error.type` there.
+///
+/// # Errors
+///
+/// Returns [`ResponseError::Request`] if the body cannot be read.
+pub async fn text_with_headers(
+    response: wreq::Response,
+) -> Result<(HeaderMap, String), ResponseError> {
+    let headers = response.headers().clone();
+    let body = read_text(response).await?;
+
+    Ok((headers, body))
+}
+
+/// Reads the body of `response` as text inside the client span attached by [`send`].
+async fn read_text(response: wreq::Response) -> Result<String, ResponseError> {
     let span = response
         .extensions()
         .get::<ClientSpan>()
