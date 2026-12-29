@@ -10,6 +10,7 @@
 //! the `language` setting). A missing token fails plugin initialization and the plugin is
 //! skipped at startup; the HTTP timeout and user agent come from the shared `[http]` settings.
 
+use std::future::Future;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -76,41 +77,14 @@ impl Kagi {
         client: &Client,
         command: &CommandEvent,
     ) -> Result<(), ZetaError> {
-        send_lookup_reply(
+        self.reply_with_search(
             client,
-            command.channel(),
+            command,
             self.client.search(command.args()),
-            |results| {
-                results.first().map_or_else(
-                    || plain_reply("No results"),
-                    |result| {
-                        labeled_reply(
-                            "Kagi",
-                            format_args!("{} - {}", unstyle_text(&result.title), result.url),
-                        )
-                    },
-                )
-            },
-            |err| {
-                zeta_plugin::log_lookup_failure!(
-                    err,
-                    matches!(
-                        &err,
-                        kagi::Error::StreamRequest(_)
-                            | kagi::Error::StreamStatus(_)
-                            | kagi::Error::StreamRequestBody(_)
-                            | kagi::Error::RequestNonce(_)
-                            | kagi::Error::ReadNonce(_)
-                            | kagi::Error::RequestSession(_)
-                    ),
-                    "kagi search failed"
-                );
-                plain_reply(err)
-            },
+            |result| format!("{} - {}", unstyle_text(&result.title), result.url),
+            "kagi search failed",
         )
-        .await?;
-
-        Ok(())
+        .await
     }
 
     /// Replies to `.gis` with the first image result for the query.
@@ -126,35 +100,38 @@ impl Kagi {
         client: &Client,
         command: &CommandEvent,
     ) -> Result<(), ZetaError> {
+        self.reply_with_search(
+            client,
+            command,
+            self.client.images(command.args()),
+            |result| format!("{} - {}", unstyle_text(&result.title), result.image_url),
+            "kagi image search failed",
+        )
+        .await
+    }
+
+    /// Replies with the first of `lookup`'s results described by `describe`, or a plain reply on
+    /// no results or a failed lookup.
+    async fn reply_with_search<T>(
+        &self,
+        client: &Client,
+        command: &CommandEvent,
+        lookup: impl Future<Output = Result<Vec<T>, kagi::Error>>,
+        describe: impl FnOnce(&T) -> String,
+        context: &'static str,
+    ) -> Result<(), ZetaError> {
         send_lookup_reply(
             client,
             command.channel(),
-            self.client.images(command.args()),
+            lookup,
             |results| {
                 results.first().map_or_else(
                     || plain_reply("No results"),
-                    |result| {
-                        labeled_reply(
-                            "Kagi",
-                            format_args!("{} - {}", unstyle_text(&result.title), result.image_url),
-                        )
-                    },
+                    |result| labeled_reply("Kagi", describe(result)),
                 )
             },
             |err| {
-                zeta_plugin::log_lookup_failure!(
-                    err,
-                    matches!(
-                        &err,
-                        kagi::Error::StreamRequest(_)
-                            | kagi::Error::StreamStatus(_)
-                            | kagi::Error::StreamRequestBody(_)
-                            | kagi::Error::RequestNonce(_)
-                            | kagi::Error::ReadNonce(_)
-                            | kagi::Error::RequestSession(_)
-                    ),
-                    "kagi image search failed"
-                );
+                zeta_plugin::log_lookup_failure!(err, is_expected(&err), context);
                 plain_reply(err)
             },
         )
@@ -162,6 +139,20 @@ impl Kagi {
 
         Ok(())
     }
+}
+
+/// Returns whether `err` wraps a failure the HTTP layer already logged: the transport/nonce/
+/// session requests and the API responses, while local construction errors stay unexpected.
+const fn is_expected(err: &kagi::Error) -> bool {
+    matches!(
+        err,
+        kagi::Error::StreamRequest(_)
+            | kagi::Error::StreamStatus(_)
+            | kagi::Error::StreamRequestBody(_)
+            | kagi::Error::RequestNonce(_)
+            | kagi::Error::ReadNonce(_)
+            | kagi::Error::RequestSession(_)
+    )
 }
 
 #[cfg(test)]
@@ -186,5 +177,33 @@ mod tests {
             assert_eq!(settings.session_duration, Duration::from_hours(1));
             assert_eq!(settings.language, "da-DK,da;q=0.9");
         }
+    }
+
+    #[test]
+    fn expected_errors_are_the_wrapped_http_failures() {
+        assert!(is_expected(&kagi::Error::StreamRequest(
+            zeta_test_support::request_error()
+        )));
+        assert!(is_expected(&kagi::Error::StreamStatus(
+            zeta_test_support::api_error()
+        )));
+        assert!(is_expected(&kagi::Error::StreamRequestBody(
+            zeta_test_support::api_error()
+        )));
+        assert!(is_expected(&kagi::Error::RequestNonce(
+            zeta_test_support::request_error()
+        )));
+        assert!(is_expected(&kagi::Error::ReadNonce(
+            zeta_test_support::api_error()
+        )));
+        assert!(is_expected(&kagi::Error::RequestSession(
+            zeta_test_support::request_error()
+        )));
+
+        assert!(!is_expected(&kagi::Error::SessionCookies));
+        assert!(!is_expected(&kagi::Error::Nonce));
+        assert!(!is_expected(&kagi::Error::BuildClient(
+            zeta_test_support::request_error()
+        )));
     }
 }

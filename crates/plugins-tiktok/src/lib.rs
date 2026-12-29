@@ -20,7 +20,7 @@ use zeta_http::RedirectError;
 use zeta_mirror::MirrorHandle;
 use zeta_plugin::irc;
 use zeta_plugin::irc::{COLOR, RESET, plain_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin};
 use zeta_url::RedactedUrl;
 use zeta_utils::text::TruncatableExt;
 
@@ -71,8 +71,9 @@ pub enum Error {
     #[error("shortened link did not redirect to a valid url")]
     InvalidRedirect,
     /// A TikTok request failed: either the short-link redirect request or the oEmbed request
-    /// could not be sent, or TikTok's oEmbed API returned an error response.
-    #[error("tiktok request error: {0}")]
+    /// could not be sent, or TikTok's oEmbed API returned an error response. The inner API error
+    /// stays in [`source`](std::error::Error::source) for the operator log.
+    #[error("tiktok request error")]
     OEmbed(#[from] oembed::Error),
 }
 
@@ -100,7 +101,11 @@ impl Tiktok {
         url: &UrlEvent,
     ) -> Result<(), ZetaError> {
         if let Err(err) = self.process_url(url.url(), url.channel(), client).await {
-            warn!(exception.message = %Chain(&err), "could not process url");
+            zeta_plugin::log_lookup_failure!(
+                err,
+                matches!(&err, Error::OEmbed(_)),
+                "could not process url"
+            );
         }
 
         Ok(())
@@ -285,5 +290,12 @@ mod tests {
         let summary = irc::unstyle_text(&summary);
 
         assert_eq!(summary, "“Fake Title” is a TikTok video by author");
+    }
+
+    #[test]
+    fn request_errors_are_reply_grade_and_keep_their_source() {
+        let error: Error = zeta_test_support::status_error();
+
+        zeta_test_support::assert_reply_grade(&error, "tiktok request error", "secret body");
     }
 }
