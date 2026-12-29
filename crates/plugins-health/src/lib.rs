@@ -15,7 +15,7 @@ use tokio::runtime::Handle;
 #[cfg(feature = "database")]
 use zeta_plugin::database::Database;
 
-use zeta_plugin::irc::{labeled_reply, send_reply};
+use zeta_plugin::irc::{emphasized, labeled_reply, send_reply};
 use zeta_plugin::{Client, Context, ZetaError, plugin};
 
 /// The `.health` command description.
@@ -135,20 +135,41 @@ impl Display for Snapshot {
         let phys_mem = self.phys_mem;
         let virt_mem = self.virt_mem;
 
-        write!(fmt, "Memory usage:\x0f {phys_mem:.2} MiB\x0310 ")?;
-        write!(fmt, "(\x0f{virt_mem:.2} MiB\x0310 virtual) ")?;
+        write!(
+            fmt,
+            "Memory usage:{} ",
+            emphasized(format_args!(" {phys_mem:.2} MiB"))
+        )?;
+        write!(
+            fmt,
+            "({} virtual) ",
+            emphasized(format_args!("{virt_mem:.2} MiB"))
+        )?;
 
-        write!(fmt, "Workers:\x0f {}\x0310 ", self.num_workers)?;
-        write!(fmt, "Tasks:\x0f {}\x0310 ", self.num_alive_tasks)?;
-        write!(fmt, "(\x0f{}\x0310 scheduled)", self.global_queue_depth)?;
+        write!(
+            fmt,
+            "Workers:{} ",
+            emphasized(format_args!(" {}", self.num_workers))
+        )?;
+        write!(
+            fmt,
+            "Tasks:{} ",
+            emphasized(format_args!(" {}", self.num_alive_tasks))
+        )?;
+        write!(fmt, "({} scheduled)", emphasized(self.global_queue_depth))?;
 
         #[cfg(feature = "database")]
         if let Some(db) = &self.db {
             if db.closed {
-                write!(fmt, " DB:\x0f closed\x0310")?;
+                write!(fmt, " DB:{}", emphasized(" closed"))?;
             } else {
-                write!(fmt, " DB:\x0f {}\x0310/\x0f{}\x0310 ", db.size, db.max)?;
-                write!(fmt, "(\x0f{}\x0310 idle)", db.idle)?;
+                write!(
+                    fmt,
+                    " DB:{}/{} ",
+                    emphasized(format_args!(" {}", db.size)),
+                    emphasized(db.max)
+                )?;
+                write!(fmt, "({} idle)", emphasized(db.idle))?;
             }
         }
 

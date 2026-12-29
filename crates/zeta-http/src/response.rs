@@ -7,10 +7,9 @@
 
 use serde::de::DeserializeOwned;
 use tracing::{Instrument, Span, debug, error, warn};
-use zeta_url::RedactedUrl;
 use zeta_utils::text::TruncatableExt;
 
-use crate::client::{ClientSpan, send};
+use crate::client::{ClientSpan, client_span, send};
 use crate::json;
 use crate::{BoxFuture, RequestError};
 
@@ -48,54 +47,114 @@ pub enum ApiError {
     Deserialize(#[source] json::Error),
 }
 
+impl ApiError {
+    /// Returns whether this error is a `404 Not Found` status response.
+    #[must_use]
+    pub fn is_not_found(&self) -> bool {
+        matches!(
+            self,
+            Self::Status {
+                status: reqwest::StatusCode::NOT_FOUND,
+                ..
+            }
+        )
+    }
+}
+
 /// The number of characters of an error response body that reaches the logs: enough to read
 /// the API's own message, bounded so an HTML error page cannot fill a log line.
 pub const LOGGED_BODY_LENGTH: usize = 512;
 
 /// Logs the status of a non-success response, with the already-truncated body when it could be
-/// read. `record_error_type` is false when the body read already recorded the transport failure
-/// on the span — overwriting it with the status code would lose the classification.
-fn log_status(status: reqwest::StatusCode, body: Option<&str>, record_error_type: bool) {
+/// read.
+///
+/// A `404` and the statuses in `expected` are expected misses: they are logged at debug level
+/// and do not record `error.type` on the span. `record_error_type` is false when the body read
+/// already recorded the transport failure on the span — overwriting it with the status code
+/// would lose the classification.
+fn log_status(
+    status: reqwest::StatusCode,
+    body: Option<&str>,
+    record_error_type: bool,
+    expected_statuses: &[reqwest::StatusCode],
+) {
     let not_found = status == reqwest::StatusCode::NOT_FOUND;
+    let expected = is_expected_status(status, expected_statuses);
 
-    if !not_found && record_error_type {
+    if !expected && record_error_type {
         Span::current().record("error.type", tracing::field::display(status.as_u16()));
     }
 
-    match (not_found, status.is_server_error(), body) {
-        (true, _, Some(body)) => debug!(http.response.body = %body, "http response not found"),
-        (true, _, None) => debug!("http response not found"),
-        (false, true, Some(body)) => {
+    if expected {
+        match (not_found, body) {
+            (true, Some(body)) => {
+                debug!(http.response.body = %body, "http response not found");
+            }
+            (true, None) => debug!("http response not found"),
+            (false, Some(body)) => {
+                debug!(http.response.body = %body, "http response has an expected status");
+            }
+            (false, None) => debug!("http response has an expected status"),
+        }
+        return;
+    }
+
+    match (status.is_server_error(), body) {
+        (true, Some(body)) => {
             error!(http.response.body = %body, "http response carries an error status");
         }
-        (false, true, None) => error!("http response carries an error status"),
-        (false, false, Some(body)) => {
+        (true, None) => error!("http response carries an error status"),
+        (false, Some(body)) => {
             warn!(http.response.body = %body, "http response carries an error status");
         }
-        (false, false, None) => warn!("http response carries an error status"),
+        (false, None) => warn!("http response carries an error status"),
     }
+}
+
+/// Whether `status` is an expected miss: `404 Not Found` or one of the statuses an API
+/// explicitly lists as expected.
+fn is_expected_status(
+    status: reqwest::StatusCode,
+    expected_statuses: &[reqwest::StatusCode],
+) -> bool {
+    status == reqwest::StatusCode::NOT_FOUND || expected_statuses.contains(&status)
 }
 
 /// Wraps a failed body read as an [`ApiError`] and records its [`error.type`] on the response
 /// span this read happens inside.
 ///
+/// `log_failure` logs the failed read at warn level when the status was a success or an
+/// expected miss: a body read that fails after a `200 OK` has no status line of its own, and a
+/// miss is only logged at debug, so either would otherwise reach the logs without a visible
+/// failure line. For an unexpected non-success status the status line already reports the
+/// failure at warn or error level, so the read is not logged a second time.
+///
 /// [`error.type`]: https://opentelemetry.io/docs/specs/semconv/registry/attributes/error/
-fn body_error(error: reqwest::Error) -> ApiError {
+fn body_error(error: reqwest::Error, log_failure: bool) -> ApiError {
     let error = RequestError::from(error);
 
     Span::current().record("error.type", error.error_type());
+
+    let error = if log_failure { error.logged() } else { error };
 
     ApiError::Request(error)
 }
 
 /// Reads the body of `response`, reporting a failed read as an [`ApiError::Request`].
 ///
+/// `log_failure` is passed to [`body_error`]: true when the status is a success or an expected
+/// miss whose status line is only debug, false for an unexpected non-success status that
+/// already reports itself.
+///
 /// Outlined on purpose: every `parse_response::<T>` instantiation awaits this, and with LTO
 /// the compiler otherwise clones the body-read coroutine poll into each one. The caller
 /// (`read_success`) is boxed, so this poll is reached from one place and stays a single copy.
 #[inline(never)]
-async fn read_body(response: reqwest::Response) -> Result<String, ApiError> {
-    response.text().await.map_err(body_error)
+async fn read_body(response: reqwest::Response, log_failure: bool) -> Result<String, ApiError> {
+    response
+        .text()
+        .await
+        .map_err(|error| body_error(error, log_failure))
 }
 
 /// Reads the body of `response` inside the client span the request opened and returns it with
@@ -103,10 +162,12 @@ async fn read_body(response: reqwest::Response) -> Result<String, ApiError> {
 ///
 /// Both [`parse_response`] and [`parse_text`] go through this, so the status handling and the
 /// log lines are shared, and the type-independent part is compiled once instead of once per
-/// response type. The body read stays in the span that covers the request: one span per HTTP
-/// call, with no gap between the headers and the body. [`send`] stores its span in the
-/// response; a response that did not come through [`send`] (a caller that built it itself)
-/// gets a synthesized client span from its own attributes.
+/// response type. `expected` lists non-success statuses treated as expected misses alongside
+/// `404 Not Found` (logged at debug, without recording `error.type`). The body read stays in
+/// the span that covers the request: one span per HTTP call, with no gap between the headers
+/// and the body. [`send`] stores its span in the response; a response that did not come
+/// through [`send`] (a caller that built it itself) gets a synthesized client span from its
+/// own attributes.
 ///
 /// # Errors
 ///
@@ -118,19 +179,10 @@ async fn read_body(response: reqwest::Response) -> Result<String, ApiError> {
 #[inline(never)]
 fn read_success(
     response: reqwest::Response,
+    expected: &'static [reqwest::StatusCode],
 ) -> BoxFuture<'static, Result<(String, Span), ApiError>> {
     let span = response.extensions().get::<ClientSpan>().map_or_else(
-        || {
-            tracing::info_span!(
-                "http.client",
-                otel.kind = "client",
-                url.full = %RedactedUrl::from_url(response.url()),
-                server.address = %response.url().host_str().unwrap_or_default(),
-                server.port = response.url().port_or_known_default(),
-                http.response.status_code = response.status().as_u16(),
-                error.type = tracing::field::Empty,
-            )
-        },
+        || client_span(None, response.url(), Some(response.status().as_u16())),
         |client| client.0.clone(),
     );
     let instrument = span.clone();
@@ -143,26 +195,30 @@ fn read_success(
                 debug!("http response received");
 
                 // The caller re-enters the same span for the parse; cloning the handle keeps it
-                // open until then without running an await while it is entered.
-                let body = read_body(response).await?;
+                // open until then without running an await while it is entered. A failed read
+                // has no status line of its own, so it is logged here at warn level.
+                let body = read_body(response, true).await?;
 
                 return Ok((body, span));
             }
 
             // Report the status even when its body cannot be read: the status is known before
             // the read, and without this line the response would reach the logs only as span
-            // attributes. `body_error` records `error.type` first, so the event carries it too.
-            let body = match read_body(response).await {
+            // attributes. `body_error` records `error.type` first, so the event carries it too,
+            // and the status line is the only log line for the failed read unless the status is
+            // an expected miss (logged at debug), in which case the failed read logs itself.
+            let expected_status = is_expected_status(status, expected);
+            let body = match read_body(response, expected_status).await {
                 Ok(body) => body,
                 Err(error) => {
-                    log_status(status, None, false);
+                    log_status(status, None, false, expected);
 
                     return Err(error);
                 }
             };
             let logged = body.truncate_within(LOGGED_BODY_LENGTH, "…");
 
-            log_status(status, Some(logged.as_ref()), true);
+            log_status(status, Some(logged.as_ref()), true, expected);
 
             Err(ApiError::Status { status, body })
         }
@@ -177,7 +233,7 @@ fn read_success(
 ///
 /// The body read and the parse run inside the HTTP client span the request opened —
 /// <https://opentelemetry.io/docs/specs/semconv/http/http-spans/#http-client-span> — which
-/// carries `otel.kind = "client"`, `http.request.method`, `url.full` (through [`RedactedUrl`],
+/// carries `otel.kind = "client"`, `http.request.method`, `url.full` (through [`zeta_url::RedactedUrl`],
 /// since these APIs carry their key in the query string), `server.address`, `server.port` and
 /// `http.response.status_code`, plus `error.type` when something goes wrong. The same span
 /// reports the response: a `404` at debug level (it is the routine answer
@@ -192,7 +248,7 @@ fn read_success(
 pub async fn parse_response<T: DeserializeOwned>(
     response: reqwest::Response,
 ) -> Result<T, ApiError> {
-    let (body, span) = read_success(response).await?;
+    let (body, span) = read_success(response, &[]).await?;
     let _entered = span.enter();
 
     json::from_str(&body).map_err(|error| {
@@ -213,7 +269,27 @@ pub async fn parse_response<T: DeserializeOwned>(
 ///
 /// Returns an [`ApiError`] if the status is not a success or the body cannot be read.
 pub async fn parse_text(response: reqwest::Response) -> Result<String, ApiError> {
-    let (body, _span) = read_success(response).await?;
+    parse_text_with_expected(response, &[]).await
+}
+
+/// Reads the body of a successful response as text, treating `expected` statuses as expected
+/// misses alongside `404 Not Found`.
+///
+/// Like [`parse_text`], a non-success status is still returned as [`ApiError::Status`] with the
+/// response body; a status listed in `expected` is just logged at debug level with the
+/// truncated body instead of at warn/error, and does not record `error.type` on the client
+/// span. This is for APIs that map a status such as `400 Bad Request` to a domain miss (e.g. an
+/// unknown coin) rather than an unexpected failure. Expected statuses are classified here only;
+/// they have a fixed debug log level rather than taking a logging level from the caller.
+///
+/// # Errors
+///
+/// Returns an [`ApiError`] if the status is not a success or the body cannot be read.
+pub async fn parse_text_with_expected(
+    response: reqwest::Response,
+    expected: &'static [reqwest::StatusCode],
+) -> Result<String, ApiError> {
+    let (body, _span) = read_success(response, expected).await?;
 
     Ok(body)
 }
@@ -293,6 +369,21 @@ pub async fn get_text(request: reqwest::RequestBuilder) -> Result<String, ApiErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_not_found_only_matches_the_not_found_status() {
+        let not_found = ApiError::Status {
+            status: reqwest::StatusCode::NOT_FOUND,
+            body: String::new(),
+        };
+        let server_error = ApiError::Status {
+            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            body: String::new(),
+        };
+
+        assert!(not_found.is_not_found());
+        assert!(!server_error.is_not_found());
+    }
 
     #[test]
     fn deserialize_errors_display_a_reply_grade_sentence() {

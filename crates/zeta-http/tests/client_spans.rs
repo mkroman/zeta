@@ -18,7 +18,10 @@ use tracing::span::{Attributes, Id};
 use tracing_subscriber::layer::{Context as LayerContext, Layer};
 use tracing_subscriber::prelude::*;
 
-use zeta_http::{ApiError, get_json, get_text, parse_response, send};
+use zeta_http::{
+    ApiError, RedirectError, get_json, get_text, parse_response, parse_text,
+    parse_text_with_expected, redirect_location, send,
+};
 use zeta_test_support::wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
 use zeta_test_support::{LogBuffer, refused_address};
 
@@ -273,6 +276,13 @@ async fn send_logs_a_query_free_url_and_returns_a_redacted_error() {
     // The boundary line carries the classified failure, the redacted URL and the cause.
     assert!(logged.contains("error.type"), "{logged}");
     assert!(logged.contains("connection_error"), "{logged}");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed send is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!failure.contains("ERROR"), "{failure}");
+
     // The span's event carries the source chain's cross-platform connect link; the OS
     // wording below it differs per kernel.
     assert!(logged.contains("client error (Connect)"), "{logged}");
@@ -284,10 +294,12 @@ async fn send_logs_a_query_free_url_and_returns_a_redacted_error() {
     assert!(!format!("{error:?}").contains("secret"), "{error:?}");
 }
 
-#[tokio::test]
-async fn parse_response_logs_the_status_even_when_the_body_read_fails() {
+/// Starts a one-shot raw TCP server that answers one request with `status_line`, promises 1024
+/// bytes of body and closes after sending only `short`, so the body read fails mid-response.
+fn truncated_body_address(status_line: &str) -> std::net::SocketAddr {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
     let address = listener.local_addr().expect("address");
+    let status_line = status_line.to_owned();
 
     std::thread::spawn(move || {
         use std::io::{Read as _, Write as _};
@@ -311,9 +323,16 @@ async fn parse_response_logs_the_status_even_when_the_body_read_fails() {
         }
 
         // Promise more bytes than are sent, then hang up: the body read fails mid-response.
-        let response = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 1024\r\n\r\nshort";
+        let response = format!("HTTP/1.1 {status_line}\r\ncontent-length: 1024\r\n\r\nshort");
         stream.write_all(response.as_bytes()).expect("write");
     });
+
+    address
+}
+
+#[tokio::test]
+async fn parse_response_logs_the_status_even_when_the_body_read_fails() {
+    let address = truncated_body_address("500 Internal Server Error");
 
     let (buffer, guard) = capture_logs();
 
@@ -333,14 +352,187 @@ async fn parse_response_logs_the_status_even_when_the_body_read_fails() {
         String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
 
     // The status event fires before the body read gives up...
-    assert!(
-        logged.contains("http response carries an error status"),
+    assert_eq!(
+        logged
+            .matches("http response carries an error status")
+            .count(),
+        1,
         "{logged}"
     );
     // ...`error.type` is recorded on the span before that event, so it is in the same line...
     assert!(logged.contains("error.type"), "{logged}");
+    // ...no second line logs the body read...
+    assert!(!logged.contains("request failed"), "{logged}");
     // ...and no credential from the query reaches the log.
     assert!(!logged.contains("key=secret"), "{logged}");
+}
+
+#[tokio::test]
+async fn a_success_body_read_failure_is_logged_at_warn_with_a_redacted_url() {
+    let address = truncated_body_address("200 OK");
+
+    let (buffer, guard) = capture_logs();
+
+    let error = get_text(reqwest::Client::new().get(format!("http://{address}/?token=secret")))
+        .await
+        .expect_err("the body read must fail");
+    drop(guard);
+
+    assert!(matches!(error, ApiError::Request(_)), "{error:?}");
+    assert!(!error.to_string().contains("secret"), "{error}");
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed body read is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!failure.contains("ERROR"), "{failure}");
+    assert!(failure.contains("url.full"), "{failure}");
+    assert!(failure.contains(&format!("http://{address}/")), "{failure}");
+    assert!(failure.contains("error.type"), "{failure}");
+    assert!(failure.contains("exception.message"), "{failure}");
+    assert!(!logged.contains("token=secret"), "{logged}");
+}
+
+#[tokio::test]
+async fn an_expected_status_body_read_failure_is_logged_at_warn() {
+    let address = truncated_body_address("400 Bad Request");
+
+    let (buffer, guard) = capture_logs();
+
+    let response = reqwest::Client::new()
+        .get(format!("http://{address}/?key=secret"))
+        .send()
+        .await
+        .expect("response");
+    let error = parse_text_with_expected(response, &[reqwest::StatusCode::BAD_REQUEST])
+        .await
+        .expect_err("the body read must fail");
+    drop(guard);
+
+    assert!(matches!(error, ApiError::Request(_)), "{error:?}");
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed body read on an expected status is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!logged.contains("key=secret"), "{logged}");
+}
+
+#[tokio::test]
+async fn an_expected_status_is_logged_at_debug_without_an_error_type() {
+    let server = MockServer::start().await;
+
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(400).set_body_string("bad coin"))
+        .mount(&server)
+        .await;
+
+    let buffer = LogBuffer::default();
+    let recorder = SpanRecorder::default();
+    let subscriber = tracing_subscriber::registry().with(recorder.clone()).with(
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(buffer.clone()),
+    );
+    let guard = tracing::subscriber::set_default(subscriber);
+
+    let response = reqwest::Client::new()
+        .get(server.uri())
+        .send()
+        .await
+        .expect("response");
+    let error = parse_text_with_expected(response, &[reqwest::StatusCode::BAD_REQUEST])
+        .await
+        .expect_err("400 is not a success status");
+    drop(guard);
+
+    match error {
+        ApiError::Status { status, body } => {
+            assert_eq!(status, reqwest::StatusCode::BAD_REQUEST);
+            assert_eq!(body, "bad coin");
+        }
+        other => panic!("expected a status error, got: {other:?}"),
+    }
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let status_line = logged
+        .lines()
+        .find(|line| line.contains("http response has an expected status"))
+        .expect("the expected status is logged");
+    assert!(status_line.contains("DEBUG"), "{status_line}");
+    assert!(!status_line.contains("WARN"), "{status_line}");
+    assert!(status_line.contains("bad coin"), "{status_line}");
+
+    let spans = recorder.named("http.client");
+    assert_eq!(spans.len(), 1, "{spans:?}");
+    assert_eq!(spans[0].field("http.response.status_code"), Some("400"));
+    assert_eq!(spans[0].field("error.type"), None);
+}
+
+#[tokio::test]
+async fn an_unexpected_status_is_logged_at_warn() {
+    let server = MockServer::start().await;
+
+    Mock::given(any())
+        .respond_with(ResponseTemplate::new(400).set_body_string("bad coin"))
+        .mount(&server)
+        .await;
+
+    let (buffer, guard) = capture_logs();
+
+    let response = reqwest::Client::new()
+        .get(server.uri())
+        .send()
+        .await
+        .expect("response");
+    let error = parse_text(response)
+        .await
+        .expect_err("400 is not a success status");
+    drop(guard);
+
+    assert!(matches!(error, ApiError::Status { .. }), "{error:?}");
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let status_line = logged
+        .lines()
+        .find(|line| line.contains("http response carries an error status"))
+        .expect("the unexpected status is logged");
+    assert!(status_line.contains("WARN"), "{status_line}");
+    assert!(!status_line.contains("DEBUG"), "{status_line}");
+    assert!(status_line.contains("bad coin"), "{status_line}");
+}
+
+#[tokio::test]
+async fn redirect_location_logs_a_failed_probe_at_warn_with_a_redacted_url() {
+    let address = refused_address();
+    let request = || reqwest::Client::new().get(format!("http://{address}/?token=secret"));
+
+    let (buffer, guard) = capture_logs();
+    let error = redirect_location(request())
+        .await
+        .expect_err("nothing listens on that address");
+    drop(guard);
+
+    assert!(matches!(error, RedirectError::Request(_)), "{error:?}");
+
+    let logged =
+        String::from_utf8(buffer.0.lock().expect("log buffer lock").clone()).expect("log is utf-8");
+    let failure = logged
+        .lines()
+        .find(|line| line.contains("request failed"))
+        .expect("the failed redirect probe is logged");
+    assert!(failure.contains("WARN"), "{failure}");
+    assert!(!failure.contains("ERROR"), "{failure}");
+    assert!(failure.contains(&format!("http://{address}/")), "{failure}");
+    assert!(!logged.contains("token=secret"), "{logged}");
 }
 
 #[tokio::test]

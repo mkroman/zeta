@@ -3,10 +3,9 @@
 //! This module provides a high-level async interface for making requests to the dictionary and
 //! parsing the results into structured data.
 
-use std::fmt;
-use std::time::Duration;
+use zeta_http::HttpClient;
 
-use crate::{DictionaryDocument, Error, RequestError};
+use crate::{DictionaryDocument, Error};
 
 /// Parses a dictionary page on a blocking thread.
 ///
@@ -30,33 +29,27 @@ const QUERY_WORD_PARAM: &str = "q";
 ///
 /// This client handles the construction of HTTP requests, sending them to the dictionary service,
 /// and parsing the HTML response.
+#[derive(Debug)]
 pub struct Client {
     /// The underlying [`reqwest::Client`] used for making HTTP requests.
-    client: reqwest::Client,
-}
-
-// Manual implementation: the HTTP client is opaque and carries no printable plugin state.
-impl fmt::Debug for Client {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Client").finish_non_exhaustive()
-    }
+    client: HttpClient,
 }
 
 impl Client {
     /// Constructs a new `Client` with default settings.
     ///
-    /// This method configures the client with gzip support, a 30-second timeout, and disables
-    /// redirects.
+    /// This method configures the client with gzip support, the shared 30-second timeout, and
+    /// disables redirects.
     ///
     /// # Errors
     ///
     /// Returns an [`Error::BuildClient`] if the underlying `reqwest` client fails to build. See
     /// [`reqwest::ClientBuilder::build`] for more details on potential failures.
     pub fn try_new() -> Result<Self, Error> {
-        let client = zeta_http::client_builder(Duration::from_secs(30), None)
-            .gzip(true)
-            .build()
-            .map_err(|error| Error::BuildClient(error.into()))?;
+        let client = zeta_http::try_build(
+            zeta_http::client_builder(zeta_http::DEFAULT_TIMEOUT, None).gzip(true),
+        )
+        .map_err(Error::BuildClient)?;
 
         Ok(Self::with_client(client))
     }
@@ -70,8 +63,10 @@ impl Client {
     ///
     /// * `client` - An existing `reqwest::Client` instance.
     #[must_use]
-    pub const fn with_client(client: reqwest::Client) -> Self {
-        Self { client }
+    pub fn with_client(client: reqwest::Client) -> Self {
+        Self {
+            client: client.into(),
+        }
     }
 
     /// Queries the dictionary for a specific word and returns the parsed result.
@@ -86,8 +81,9 @@ impl Client {
     /// # Errors
     ///
     /// This function can fail in several ways, returning an [`Error`]:
-    /// - [`Error::Request`]: If the HTTP request fails due to network issues,
-    ///   a timeout, or if the server returns a non-successful status code (e.g., 404, 500).
+    /// - [`Error::Request`]: If the HTTP request fails due to network issues, a timeout, or
+    ///   reading the response body fails.
+    /// - [`Error::Status`]: If the server returns a non-successful status code (e.g. 404, 500).
     /// - [`Error::MissingElement`]: If the response body is received but the HTML
     ///   is malformed or does not match the expected structure, preventing parsing.
     /// - [`Error::Parse`]: If the blocking parse task fails, e.g. because the HTML parser
@@ -97,23 +93,20 @@ impl Client {
             .client
             .get(QUERY_URL)
             .query(&[(QUERY_WORD_PARAM, word)]);
-        let response = request.send().await.map_err(|error| {
-            let error = RequestError::from(error);
-            #[cfg(feature = "log")]
-            let error = error.logged(tracing::Level::DEBUG);
-            Error::Request(error)
-        })?;
+        let response = zeta_http::send(request).await.map_err(Error::Request)?;
 
-        if !response.status().is_success() {
-            return Err(Error::Status(response.status()));
-        }
-
-        let body = response.text().await.map_err(|error| {
-            let error = RequestError::from(error);
-            #[cfg(feature = "log")]
-            let error = error.logged(tracing::Level::DEBUG);
-            Error::Request(error)
-        })?;
+        let body = zeta_http::parse_text(response)
+            .await
+            .map_err(|error| match error {
+                zeta_http::ApiError::Status { status, .. } => Error::Status(status),
+                zeta_http::ApiError::Request(error) => Error::Request(error),
+                // `parse_text` only returns `Status` or `Request`; `Deserialize` is
+                // unreachable today but keeps its message if response handling ever parses.
+                zeta_http::ApiError::Deserialize(error) => Error::Parse(error.to_string()),
+                // `ApiError` is `#[non_exhaustive]`: keep a future variant's message instead of
+                // discarding it.
+                other => Error::Parse(format!("unexpected api error: {other}")),
+            })?;
 
         parse_on_blocking_thread(move || DictionaryDocument::from_html(body)).await
     }

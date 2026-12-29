@@ -1,16 +1,14 @@
 //! Client for the CoinMarketCap API.
 
 use std::collections::HashMap;
-use std::fmt;
-use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use tracing::{Level, debug};
-use zeta_http::RequestError;
+use tracing::debug;
 use zeta_http::json;
+use zeta_http::{ApiError, ClientOptions, HttpClient};
 
 use crate::error::Error;
 use crate::model::{Coin, CoinQuery, Envelope, Fiat, Listing, QuoteData};
@@ -30,45 +28,16 @@ const COIN_MAP_LIMIT: u32 = 1000;
 /// size, so all supported currencies are fetched in a single request.
 const FIAT_MAP_LIMIT: u32 = 5000;
 
-/// The duration before a HTTP request times out.
-const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
-
 /// The default `User-Agent` header: the crate name and version.
 const DEFAULT_USER_AGENT: &str = concat!(env!("CARGO_PKG_NAME"), "/", env!("CARGO_PKG_VERSION"));
 
-/// Configuration for the CoinMarketCap client.
-///
-/// Unset options keep the crate's defaults: a 30-second timeout and the crate name and version as
-/// the user agent.
-#[derive(Clone, Debug, Default)]
-#[non_exhaustive]
-pub struct ClientOptions {
-    /// The duration before a request times out.
-    ///
-    /// Defaults to 30 seconds when unset.
-    pub timeout: Option<Duration>,
-    /// The `User-Agent` header sent with requests.
-    ///
-    /// Defaults to the crate name and version when unset.
-    pub user_agent: Option<String>,
-}
-
 /// A client for the CoinMarketCap API.
+#[derive(Debug)]
 pub struct Client {
     /// HTTP client for CoinMarketCap API requests, with the API key set as a default header.
-    http: reqwest::Client,
+    http: HttpClient,
     /// The base URL the client issues requests against; `API_BASE_URL` outside of tests.
     base: String,
-}
-
-// Manual implementation: the API key is a default header on the HTTP client, so the client
-// itself must not be printed.
-impl fmt::Debug for Client {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Client")
-            .field("base", &self.base)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Client {
@@ -86,6 +55,9 @@ impl Client {
     /// Builds a client for the CoinMarketCap API, with the API key and the expected response
     /// type set as default headers, and the timeout and user agent taken from `options`.
     ///
+    /// Unset options keep the defaults: [`zeta_http::DEFAULT_TIMEOUT`] and the crate name and
+    /// version as the user agent.
+    ///
     /// # Errors
     ///
     /// Returns [`Error::InvalidApiKey`] if the API key is not a valid HTTP header value, and
@@ -99,6 +71,9 @@ impl Client {
 
     /// Builds a client against `base` instead of the public API endpoint — for tests, and for
     /// proxying the API through a self-hosted endpoint.
+    ///
+    /// Unset options keep the defaults: [`zeta_http::DEFAULT_TIMEOUT`] and the crate name and
+    /// version as the user agent.
     ///
     /// # Errors
     ///
@@ -117,17 +92,17 @@ impl Client {
             ),
         ]);
 
-        let http = zeta_http::client_builder(
-            options.timeout.unwrap_or(HTTP_TIMEOUT),
-            Some(options.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT)),
+        let http = zeta_http::try_build(
+            zeta_http::client_builder(
+                options.timeout.unwrap_or(zeta_http::DEFAULT_TIMEOUT),
+                Some(options.user_agent.as_deref().unwrap_or(DEFAULT_USER_AGENT)),
+            )
+            .default_headers(headers),
         )
-        .default_headers(headers)
-        .build()
-        .map_err(RequestError::from)
         .map_err(Error::Build)?;
 
         Ok(Self {
-            http,
+            http: http.into(),
             base: base.to_owned(),
         })
     }
@@ -236,7 +211,7 @@ impl Client {
     /// Performs a GET request against `path` with `query`, deserializing a successful response
     /// into `T`.
     ///
-    /// Non-success statuses are mapped to an error by [`api_error`].
+    /// Non-success statuses are mapped to an error by [`api_error`] with the response body.
     ///
     /// # Errors
     ///
@@ -249,21 +224,23 @@ impl Client {
     ) -> Result<T, Error> {
         let request = self.http.get(format!("{}{path}", self.base)).query(query);
 
-        let response = request
-            .send()
+        let response = zeta_http::send(request).await.map_err(Error::Request)?;
+        // A `400 Bad Request` is how the API reports an unknown coin or bad query, so it is an
+        // expected miss (logged at debug) rather than an unexpected warning.
+        let text = zeta_http::parse_text_with_expected(response, &[StatusCode::BAD_REQUEST])
             .await
-            .map_err(|error| RequestError::from(error).logged(Level::DEBUG))?;
-        let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|error| RequestError::from(error).logged(Level::DEBUG))?;
+            .map_err(|error| match error {
+                ApiError::Status { status, body } => api_error(status, &body),
+                ApiError::Request(error) => Error::Request(error),
+                // `parse_text` only returns `Status` or `Request`; `Deserialize` is
+                // unreachable today but keeps its dedicated variant if text parsing ever parses.
+                ApiError::Deserialize(error) => Error::Deserialize(error),
+                // `ApiError` is `#[non_exhaustive]`: a future variant keeps its message in the
+                // operator-facing error instead of being silently dropped.
+                other => Error::Api(format!("unexpected response error: {other}")),
+            })?;
 
-        if !status.is_success() {
-            return Err(api_error(status, &text));
-        }
-
-        json::from_str_with_level(&text, Level::DEBUG).map_err(Error::Deserialize)
+        json::from_str(&text).map_err(Error::Deserialize)
     }
 }
 

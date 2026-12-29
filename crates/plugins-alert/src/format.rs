@@ -5,7 +5,7 @@ use rand::prelude::IteratorRandom;
 use sqlx::types::chrono::{DateTime, Local};
 
 use zeta_plugin::irc::{self, MAX_LISTING_LENGTH};
-use zeta_plugin::irc::{COLOR, RESET, labeled_reply, unstyle_text};
+use zeta_plugin::irc::{COLOR, RESET, emphasized, labeled_reply, unstyle_text};
 use zeta_utils::text::TruncatableExt;
 
 use super::model::Alert;
@@ -49,7 +49,7 @@ pub(crate) fn format_pending(pending: &[Alert]) -> String {
 
     let mut listing = labeled_reply(
         "Alert",
-        format_args!("Pending alerts:\x0f {}", pending.len()),
+        format_args!("Pending alerts:{RESET} {}", pending.len()),
     );
 
     let entries = pending
@@ -78,7 +78,7 @@ fn format_entry(alert: &Alert) -> String {
     let message = message.truncate_with_suffix(MAX_LISTED_MESSAGE_CHARS, "…");
     let due = format_due(alert.time.with_timezone(&Local));
 
-    format!("“{RESET}{message}{COLOR}”{RESET} {due}{COLOR}")
+    format!("“{}”{RESET} {due}{COLOR}", emphasized(message))
 }
 
 /// Formats the due time of an alert as `Sep 16th 11:21`.

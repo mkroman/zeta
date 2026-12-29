@@ -19,8 +19,8 @@ use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_http::reqwest::header::AUTHORIZATION;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin, resolve_secret};
+use zeta_plugin::irc::{emphasized, labeled_reply, send_reply};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin, resolve_secret};
 use zeta_utils::text::{format_number, pluralize_noun};
 
 /// The Thingiverse hosts whose links this plugin handles.
@@ -115,11 +115,11 @@ impl Thingiverse {
             let message = match self.fetch_thing(thing_id).await {
                 Ok(thing) => labeled_reply("Thingiverse", thing.to_string()),
                 Err(error) => {
-                    // `zeta-http` already logs a failed request; only the lookup context is
-                    // missing.
-                    if matches!(error, Error::Api(_)) {
-                        debug!(exception.message = %Chain(&error), "thingiverse lookup failed");
-                    }
+                    zeta_plugin::log_lookup_failure!(
+                        error,
+                        matches!(error, Error::Api(_) | Error::NotFound),
+                        "thingiverse lookup failed"
+                    );
 
                     labeled_reply("Thingiverse", fetch_reply(&error))
                 }
@@ -172,11 +172,11 @@ impl Display for Thing {
         let creator = irc::unstyle_text(&self.creator.name);
 
         let type_desc = if self.is_wip == 1 {
-            "\x0f work in progress\x0310"
+            emphasized(" work in progress").to_string()
         } else if self.is_featured.unwrap_or(false) {
-            " \x0ffeatured\x0310"
+            format!(" {}", emphasized("featured"))
         } else {
-            " thing"
+            " thing".to_owned()
         };
 
         let likes = format_number(self.like_count);
@@ -187,13 +187,21 @@ impl Display for Thing {
 
         write!(
             f,
-            "“\x0f{name}\x0310” is a{type_desc} created by\x0f {creator}\x0310 with\x0f {likes}\x0310 {like_noun}, \x0f{downloads}\x0310 {dl_noun}"
+            "“{}” is a{type_desc} created by{} with{} {like_noun}, {} {dl_noun}",
+            emphasized(&name),
+            emphasized(format_args!(" {creator}")),
+            emphasized(format_args!(" {likes}")),
+            emphasized(&downloads),
         )?;
 
         if self.collect_count > 0 {
             let collects = format_number(self.collect_count);
             let coll_noun = pluralize_noun(self.collect_count, "collection");
-            write!(f, " and is part of\x0f {collects}\x0310 {coll_noun}")?;
+            write!(
+                f,
+                " and is part of{} {coll_noun}",
+                emphasized(format_args!(" {collects}"))
+            )?;
         }
 
         Ok(())

@@ -13,19 +13,19 @@ pub use error::Error;
 pub use model::{NewNotification, Notification};
 pub use service::NotificationService;
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use sqlx::types::chrono::Local;
 use tracing::warn;
 
 use zeta_plugin::database::Attribution;
-use zeta_plugin::irc::{COLOR, RESET, labeled_reply, plain_reply, send_reply, unstyle_text};
+use zeta_plugin::irc::{
+    COLOR, RESET, labeled_reply, plain_reply, send_reply, unstyle_text, usage_line,
+};
 use zeta_plugin::{
     Chain, Client, CommandEvent, CommandSpec, Context, MessageEvent, Subscriptions, ZetaError,
     plugin, plugin_err,
 };
-use zeta_utils::text::pluralize_noun;
+use zeta_utils::text::{format_number, pluralize_noun};
 
 /// The `.notify` command.
 const NOTIFY: CommandSpec =
@@ -52,18 +52,10 @@ impl Default for Settings {
 ///
 /// Lets users queue notifications for other users with the `.notify <nick> <message>` command, and
 /// delivers pending notifications to a user when they are active in a channel.
+#[derive(Debug)]
 pub struct NotificationPlugin {
     /// The notification service.
     service: NotificationService,
-}
-
-// Manual implementation: the service is summarized by its own redacted view.
-impl fmt::Debug for NotificationPlugin {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("NotificationPlugin")
-            .field("service", &self.service)
-            .finish_non_exhaustive()
-    }
 }
 
 #[plugin(name = "notification", settings = Settings, messages)]
@@ -107,7 +99,7 @@ impl NotificationPlugin {
             send_reply(
                 client,
                 channel,
-                labeled_reply("Notification", "Usage: .notify\x0f <nick> <message>"),
+                labeled_reply("Notification", usage_line(".notify", "<nick> <message>")),
             )?;
 
             return Ok(());
@@ -122,11 +114,15 @@ impl NotificationPlugin {
         let message = match self.service.create(notification).await {
             Ok(_) => plain_reply("The notification has been stored."),
             Err(Error::TooManyPending(max)) => {
-                let noun = pluralize_noun(u64::try_from(max).unwrap_or(u64::MAX), "notification");
+                let count = u64::try_from(max).unwrap_or(u64::MAX);
+                let noun = pluralize_noun(count, "notification");
 
                 labeled_reply(
                     "Notification",
-                    format_args!("{target} already has {max} pending {noun} in this channel"),
+                    format_args!(
+                        "{target} already has {} pending {noun} in this channel",
+                        format_number(count)
+                    ),
                 )
             }
             Err(error) => {

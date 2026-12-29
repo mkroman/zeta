@@ -14,13 +14,12 @@
 use std::fmt::{self, Write as _};
 
 use serde::{Deserialize, Serialize};
-use tracing::debug;
 
 use zeta_http as http;
 use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{COLOR, PLAIN_REPLY_PREFIX, RESET, plain_reply, send_reply};
-use zeta_plugin::{Chain, Client, CommandEvent, Context, ZetaError, plugin, resolve_secret};
+use zeta_plugin::irc::{COLOR, PLAIN_REPLY_PREFIX, RESET, plain_reply, send_reply, usage_line};
+use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin, resolve_secret};
 use zeta_utils::text::IteratorJoinExt;
 
 mod api;
@@ -162,7 +161,7 @@ impl OpenWeatherMap {
 
         let location = if args.trim().is_empty() {
             let Some(location) = self.default_location.as_deref() else {
-                send_reply(client, channel, plain_reply("Usage: .w\x0f <location>"))?;
+                send_reply(client, channel, plain_reply(usage_line(".w", "<location>")))?;
 
                 return Ok(());
             };
@@ -175,13 +174,9 @@ impl OpenWeatherMap {
         let message = match self.fetch_weather(location).await {
             Ok(weather) => format_weather(&weather, self.units),
             Err(error) => {
-                // `zeta-http` already logs a failed request; only the lookup context is missing.
-                if matches!(error, Error::Api(_)) {
-                    debug!(
-                        exception.message = %Chain(&error),
-                        "openweathermap lookup failed"
-                    );
-                }
+                // `zeta-http` already logs a failed request and a missing location is an
+                // expected domain miss; both only need the lookup context.
+                zeta_plugin::log_lookup_failure!(error, true, "openweathermap lookup failed");
 
                 plain_reply(weather_reply(&error))
             }

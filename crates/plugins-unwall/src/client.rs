@@ -34,7 +34,7 @@ pub(crate) fn base_url(input: &str) -> Result<Url, Error> {
 #[derive(Debug, Clone)]
 pub struct UnwallClient {
     /// The HTTP client.
-    http: reqwest::Client,
+    http: http::HttpClient,
     /// How long an article submission may take, overriding the client timeout: a first mirror
     /// of the article runs server-side and can take tens of seconds.
     submit_timeout: Duration,
@@ -45,9 +45,9 @@ pub struct UnwallClient {
 impl UnwallClient {
     /// Creates a client for the unwall API at `api_base`.
     #[must_use]
-    pub const fn new(http: reqwest::Client, submit_timeout: Duration, api_base: Url) -> Self {
+    pub fn new(http: reqwest::Client, submit_timeout: Duration, api_base: Url) -> Self {
         Self {
-            http,
+            http: http.into(),
             submit_timeout,
             api_base,
         }

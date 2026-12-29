@@ -9,11 +9,11 @@ use reqwest::header::{
 };
 use secrecy::{ExposeSecret, SecretString};
 use tokio::sync::Mutex;
-use tracing::{Level, debug};
+use tracing::debug;
 
 use crate::{
-    BASE_URL, ClientOptions, Error, HTTP_TIMEOUT, ImageResult, LANGUAGE, RequestError,
-    SESSION_DURATION, SearchResult, USER_AGENT,
+    BASE_URL, ClientOptions, Error, HTTP_TIMEOUT, ImageResult, LANGUAGE, SESSION_DURATION,
+    SearchResult, USER_AGENT,
     parse::{
         KagiMessage, extract_nonce, parse_image_result_messages, parse_search_result_messages,
         parse_stream, url_with_query,
@@ -70,6 +70,15 @@ impl Session {
     }
 }
 
+/// Maps a failed stream body read to its error variant, keeping the whole [`zeta_http::ApiError`]
+/// as the source so the status code and response detail stay in the chain.
+const fn stream_body_error(error: zeta_http::ApiError) -> Error {
+    match error {
+        error @ zeta_http::ApiError::Status { .. } => Error::StreamStatus(error),
+        error => Error::StreamRequestBody(error),
+    }
+}
+
 impl Client {
     /// Constructs a new [`Client`] for searching with Kagi using the given session token and
     /// default options.
@@ -101,10 +110,10 @@ impl Client {
         let session_duration = options.session_duration.unwrap_or(SESSION_DURATION);
         let language = options.language.unwrap_or_else(|| LANGUAGE.to_string());
 
-        let client = zeta_http::client_builder(timeout, Some(&user_agent))
-            .cookie_store(true)
-            .build()
-            .map_err(|error| Error::BuildClient(error.into()))?;
+        let client = zeta_http::try_build(
+            zeta_http::client_builder(timeout, Some(&user_agent)).cookie_store(true),
+        )
+        .map_err(Error::BuildClient)?;
 
         Ok(Self {
             http: client,
@@ -153,9 +162,7 @@ impl Client {
         let req = self.document_request(token_url.as_str());
         debug!("requesting session cookies");
 
-        let res = req.send().await.map_err(|error| {
-            Error::RequestSession(RequestError::from(error).logged(Level::DEBUG))
-        })?;
+        let res = zeta_http::send(req).await.map_err(Error::RequestSession)?;
         if !res.headers().contains_key(SET_COOKIE) {
             return Err(Error::SessionCookies);
         }
@@ -163,14 +170,8 @@ impl Client {
         // Request the main page to receive a nonce for the first stream request.
         debug!("requesting nonce");
         let req = self.document_request(BASE_URL);
-        let res = req
-            .send()
-            .await
-            .map_err(|error| Error::RequestNonce(RequestError::from(error).logged(Level::DEBUG)))?;
-        let body = res
-            .text()
-            .await
-            .map_err(|error| Error::ReadNonce(RequestError::from(error).logged(Level::DEBUG)))?;
+        let res = zeta_http::send(req).await.map_err(Error::RequestNonce)?;
+        let body = zeta_http::parse_text(res).await.map_err(Error::ReadNonce)?;
 
         extract_nonce(&body).ok_or(Error::Nonce)
     }
@@ -242,15 +243,10 @@ impl Client {
         };
 
         debug!(kagi.endpoint = %endpoint, "connecting to stream");
-        let res = req.send().await.map_err(|error| {
-            Error::StreamRequest(RequestError::from(error).logged(Level::DEBUG))
-        })?;
-        let res = res
-            .error_for_status()
-            .map_err(|error| Error::StreamStatus(RequestError::from(error).logged(Level::DEBUG)))?;
-        let body = res.text().await.map_err(|error| {
-            Error::StreamRequestBody(RequestError::from(error).logged(Level::DEBUG))
-        })?;
+        let res = zeta_http::send(req).await.map_err(Error::StreamRequest)?;
+        let body = zeta_http::parse_text(res)
+            .await
+            .map_err(stream_body_error)?;
 
         Ok(parse_stream(&body))
     }
@@ -306,5 +302,27 @@ mod tests {
             Client::try_new_with_options("token", options),
             Err(Error::InvalidHeader(_))
         ));
+    }
+
+    #[test]
+    fn stream_body_errors_keep_the_whole_api_error() {
+        let status = zeta_http::ApiError::Status {
+            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            body: "secret body".to_owned(),
+        };
+
+        match stream_body_error(status) {
+            Error::StreamStatus(zeta_http::ApiError::Status { status, .. }) => {
+                assert_eq!(status, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            other => panic!("expected StreamStatus, got {other:?}"),
+        }
+
+        let parse = zeta_http::json::from_str::<serde_json::Value>("not json")
+            .expect_err("the body is not json");
+        let error = stream_body_error(zeta_http::ApiError::Deserialize(parse));
+
+        assert!(matches!(error, Error::StreamRequestBody(_)), "{error:?}");
+        assert!(std::error::Error::source(&error).is_some());
     }
 }

@@ -6,9 +6,7 @@
 
 use std::collections::HashMap;
 
-use tracing::{debug, warn};
-
-use zeta_plugin::Chain;
+use tracing::debug;
 
 use coinmarketcap::Error;
 use coinmarketcap::model::{Coin, Fiat};
@@ -91,9 +89,14 @@ impl CoinMarketCap {
     /// resolving with the stale coins, and an empty cache falls back to letting the API
     /// resolve queries as symbols.
     pub(super) async fn ensure_coins_cached(&self) {
-        if let Err(err) = self
-            .coins
-            .refresh(|| async {
+        plugins_shared::refresh_or_warn!(
+            self.coins,
+            "could not cache the top cryptocurrencies",
+            |error: &Error| matches!(
+                error,
+                Error::Request(_) | Error::Deserialize(_) | Error::Api(_) | Error::NotFound
+            ),
+            || async {
                 let coins = self.client.coin_map().await?;
                 let count = coins.len();
                 debug!(
@@ -102,14 +105,8 @@ impl CoinMarketCap {
                 );
 
                 Ok::<_, Error>(CoinCache::from(coins))
-            })
-            .await
-        {
-            warn!(
-                exception.message = %Chain(&err),
-                "could not cache the top cryptocurrencies"
-            );
-        }
+            },
+        );
     }
 
     /// Refreshes the fiat currency cache when it is missing or older than the cache TTL.
@@ -117,9 +114,14 @@ impl CoinMarketCap {
     /// Failures are logged and leave the existing cache, if any, in place: quotes keep working
     /// with the stale currencies, and an empty cache defers currency validation to the API.
     pub(super) async fn ensure_fiat_cached(&self) {
-        if let Err(err) = self
-            .fiat
-            .refresh(|| async {
+        plugins_shared::refresh_or_warn!(
+            self.fiat,
+            "could not cache the supported fiat currencies",
+            |error: &Error| matches!(
+                error,
+                Error::Request(_) | Error::Deserialize(_) | Error::Api(_) | Error::NotFound
+            ),
+            || async {
                 let fiats = self.client.fiat_map().await?;
                 let count = fiats.len();
                 debug!(
@@ -128,14 +130,8 @@ impl CoinMarketCap {
                 );
 
                 Ok::<_, Error>(FiatCache::from(fiats))
-            })
-            .await
-        {
-            warn!(
-                exception.message = %Chain(&err),
-                "could not cache the supported fiat currencies"
-            );
-        }
+            },
+        );
     }
 
     /// Returns whether `currency` is a fiat currency supported for price conversion.

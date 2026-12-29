@@ -173,13 +173,13 @@ pub(crate) fn try_init(tracing: &config::TracingConfig) -> miette::Result<Teleme
 /// `RUST_LOG`. `plugins=info` keeps the plugin spans (and the HTTP, DNS and S3 children under
 /// them) in the export: without them the client spans would become roots of their own traces.
 ///
-/// The client crates' request-failure and response-parse lines live in the shared
-/// `zeta_http::error::request` and `zeta_http::json` helpers since #525, so the crates' own
-/// debug directives no longer reach them. Enable exactly those two targets at debug rather than
-/// `zeta_http=debug`, which would also turn on the per-request client and response detail.
+/// The shared HTTP helpers log transport failures at warn and JSON parse failures at error,
+/// so `zeta=info` covers those diagnostics without enabling per-request `zeta_http` debug
+/// detail. Client-crate per-operation debug is enabled by the client crates' directives and can
+/// be narrowed with `RUST_LOG` (e.g. `RUST_LOG=…,reddit=debug`).
 const DEFAULT_FILTER: &str = concat!(
-    "zeta=info,plugins=info,reddit=debug,dendanskeordbog=debug,kagi=debug,coinmarketcap=debug,",
-    "zeta_http::error=debug,zeta_http::json=debug"
+    "zeta=info,plugins=info,",
+    "reddit=debug,dendanskeordbog=debug,kagi=debug,coinmarketcap=debug"
 );
 
 #[cfg(test)]
@@ -220,8 +220,8 @@ mod tests {
         });
     }
 
-    /// The request-failure and response-parse lines moved into `zeta_http` must stay visible at
-    /// debug, while the rest of `zeta_http` keeps its info-level default.
+    /// Shared HTTP failure lines are covered by the `zeta=info` default, while the client
+    /// crates keep their per-operation debug detail.
     #[test]
     fn the_default_filter_keeps_client_failure_detail_visible() {
         let subscriber =
@@ -229,16 +229,40 @@ mod tests {
 
         tracing::subscriber::with_default(subscriber, || {
             assert!(
-                tracing::enabled!(target: "zeta_http::error::request", Level::DEBUG),
-                "the moved request-failure log must stay visible at debug"
+                tracing::enabled!(target: "zeta_http::error::request", Level::WARN),
+                "the moved request-failure log must stay visible at warn"
             );
             assert!(
-                tracing::enabled!(target: "zeta_http::json", Level::DEBUG),
-                "the moved response-parse log must stay visible at debug"
+                tracing::enabled!(target: "zeta_http::json", Level::ERROR),
+                "the moved response-parse log must stay visible at error"
             );
             assert!(
                 !tracing::enabled!(target: "zeta_http::client", Level::DEBUG),
                 "unrelated zeta_http debug detail must stay off by default"
+            );
+            assert!(
+                tracing::enabled!(target: "zeta_http::client", Level::INFO),
+                "the zeta info level must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "plugins_titles::lib", Level::INFO),
+                "the plugins info level must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "reddit", Level::DEBUG),
+                "reddit per-operation debug detail must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "dendanskeordbog", Level::DEBUG),
+                "dendanskeordbog per-operation debug detail must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "kagi", Level::DEBUG),
+                "kagi per-operation debug detail must stay enabled by default"
+            );
+            assert!(
+                tracing::enabled!(target: "coinmarketcap", Level::DEBUG),
+                "coinmarketcap per-operation debug detail must stay enabled by default"
             );
         });
     }

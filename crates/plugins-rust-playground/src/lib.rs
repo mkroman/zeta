@@ -9,13 +9,10 @@
 //! The playground channel (`stable`), build mode (`debug`), edition (`2024`), and output limit
 //! are set in `[plugins.rust_playground]`.
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 use zeta_http as http;
-use zeta_http::reqwest;
 use zeta_plugin::irc;
 use zeta_plugin::irc::{labeled_reply, send_lookup_reply};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
@@ -50,18 +47,10 @@ impl Default for Settings {
 }
 
 /// Plugin for evaluating Rust code.
+#[derive(Debug)]
 pub struct RustPlayground {
-    client: reqwest::Client,
+    client: http::HttpClient,
     settings: Settings,
-}
-
-// Manual implementation: the HTTP client is opaque; the settings carry no secrets.
-impl fmt::Debug for RustPlayground {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("RustPlayground")
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Errors that can occur while evaluating code on the Rust Playground.
@@ -93,10 +82,8 @@ impl RustPlayground {
     // The `Plugin` trait requires the constructor to return `Result`, even when initialization
     // cannot fail.
     fn new(ctx: &Context, settings: &Settings) -> Result<Self, ZetaError> {
-        let client = ctx.http().clone();
-
         Ok(Self {
-            client,
+            client: ctx.http().clone().into(),
             settings: settings.clone(),
         })
     }
@@ -227,17 +214,9 @@ mod tests {
         }
     }
 
-    /// Builds an API failure whose body must never reach a reply.
-    fn api_error() -> Error {
-        http::ApiError::Status {
-            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            body: "secret body".to_owned(),
-        }
-    }
-
     #[test]
     fn failure_replies_hide_the_api_error_body() {
-        let reply = evaluate_error_reply(&api_error());
+        let reply = evaluate_error_reply(&zeta_test_support::status_error::<Error>());
 
         assert_eq!(
             irc::strip_formatting(&reply),

@@ -1,39 +1,31 @@
 //! Client for the Reddit API.
 
-use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::StatusCode;
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
-use secrecy::{ExposeSecret, SecretString};
+use secrecy::SecretString;
 use serde_json::Error as JsonError;
 use serde_path_to_error::Error as ErrorWithSerdePath;
-use tracing::{Level, debug, instrument, trace};
+use tracing::{debug, instrument, trace};
 use url::Url;
 use zeta_http::json;
-use zeta_http::oauth::{TokenCache, TokenResponse};
-use zeta_http::{RedirectError, redirect_location};
+use zeta_http::oauth::Credentials;
+use zeta_http::{ApiError, RedirectError, redirect_location};
 use zeta_url::RedactedUrl;
 
 use crate::urls::{classify_reddit_url, is_id, is_image_path, is_subreddit, is_username};
 use crate::{
-    BASE_URL, Error, HTTP_TIMEOUT, Item, Link, OAUTH_BASE_URL, RequestError, Submission, Subreddit,
-    TOKEN_URL, USER_AGENT,
+    BASE_URL, Error, HTTP_TIMEOUT, Item, Link, OAUTH_BASE_URL, Submission, Subreddit, TOKEN_URL,
+    USER_AGENT,
 };
 
 /// Reddit client.
-// The fields keep Reddit's official OAuth2 `client_id`/`client_secret` terminology, which
-// necessarily repeats the struct's name; `http` is the house name for the HTTP client.
-#[allow(clippy::struct_field_names)]
+#[derive(Debug)]
 pub struct Client {
-    /// HTTP client used for requests.
-    http: reqwest::Client,
-    /// Reddit application client ID.
-    client_id: String,
-    /// Reddit application client secret.
-    client_secret: SecretString,
-    /// Current authentication token, refreshed shortly before it expires.
-    token: TokenCache,
+    /// The client-credentials API client, holding the shared HTTP client and cached token.
+    credentials: Credentials,
 }
 
 /// Options for building a Reddit [`Client`].
@@ -51,16 +43,6 @@ pub struct ClientOptions {
     ///
     /// Defaults to [`HTTP_TIMEOUT`](crate::HTTP_TIMEOUT) when unset.
     pub timeout: Option<Duration>,
-}
-
-// Manual implementation so the client secret and the cached access token are never printed.
-impl fmt::Debug for Client {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Client")
-            .field("client_id", &self.client_id)
-            .field("token", &self.token)
-            .finish_non_exhaustive()
-    }
 }
 
 impl Client {
@@ -101,43 +83,38 @@ impl Client {
         let client_id = client_id.into();
         let client_secret = client_secret.into();
         let user_agent = options.user_agent.unwrap_or_else(|| USER_AGENT.to_string());
-        let http =
-            zeta_http::client_builder(options.timeout.unwrap_or(HTTP_TIMEOUT), Some(&user_agent))
-                .build()
-                .map_err(|error| Error::BuildClient(error.into()))?;
+        let http = zeta_http::try_build(zeta_http::client_builder(
+            options.timeout.unwrap_or(HTTP_TIMEOUT),
+            Some(&user_agent),
+        ))
+        .map_err(Error::BuildClient)?;
 
         debug!(reddit.client.id = %client_id, "using client id");
 
-        Ok(Self {
-            http,
-            client_id,
-            client_secret,
-            token: TokenCache::new(),
-        })
+        let credentials = Credentials::new(http, TOKEN_URL, client_id, client_secret);
+
+        Ok(Self { credentials })
     }
 
-    async fn get_valid_token(&self) -> Result<String, Error> {
-        self.token.get(|| self.request_access_token()).await
-    }
-
-    #[instrument(name = "reddit.auth", skip_all)]
-    async fn request_access_token(&self) -> Result<TokenResponse, Error> {
+    /// Builds the token request for the Reddit client-credentials grant, authenticating the
+    /// application with a Basic authorization header.
+    fn token_grant(client: &reqwest::Client, credentials: &Credentials) -> reqwest::RequestBuilder {
         debug!("access token expired or missing, requesting new token");
 
-        let request = self
-            .http
+        client
             .post(TOKEN_URL)
-            .basic_auth(&self.client_id, Some(self.client_secret.expose_secret()))
-            .body("grant_type=client_credentials");
-        let response = request.send().await.map_err(|error| {
-            Error::RequestAuthToken(RequestError::from(error).logged(Level::DEBUG))
-        })?;
-        let access_token = response
-            .json::<TokenResponse>()
-            .await
-            .map_err(|error| Error::InvalidAuthTokenResponse(RequestError::from(error)))?;
+            .basic_auth(credentials.client_id(), Some(credentials.client_secret()))
+            .body("grant_type=client_credentials")
+    }
 
-        Ok(access_token)
+    /// Returns a valid access token, requesting a new one through the client-credentials grant
+    /// when the cached token is missing or about to expire.
+    #[instrument(name = "reddit.auth", skip_all)]
+    async fn access_token(&self) -> Result<Arc<str>, Error> {
+        self.credentials
+            .access_token_shared(Self::token_grant)
+            .await
+            .map_err(Error::from)
     }
 
     /// Sends the request and parses its JSON body into an [`Item`].
@@ -153,30 +130,31 @@ impl Client {
         request: reqwest::RequestBuilder,
         on_parse: fn(ErrorWithSerdePath<JsonError>) -> Error,
     ) -> Result<Option<Item>, Error> {
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Error::Reqwest(RequestError::from(error).logged(Level::DEBUG)))?;
+        let response = zeta_http::send(request).await.map_err(Error::Reqwest)?;
 
-        match response.error_for_status() {
-            Ok(response) => {
-                trace!("response is ok, parsing response");
+        // A 404 is a miss, not a failure: classify it before reading the body so a truncated
+        // error response cannot turn a missing submission into a request failure.
+        if response.status() == StatusCode::NOT_FOUND {
+            debug!("resource not found");
 
-                let text = response.text().await.map_err(|error| {
-                    Error::Reqwest(RequestError::from(error).logged(Level::DEBUG))
-                })?;
-                let item = json::from_str_with_level(&text, Level::DEBUG).map_err(on_parse)?;
-
-                Ok(Some(item))
-            }
-            Err(err) if err.status() == Some(StatusCode::NOT_FOUND) => {
-                let err = RequestError::from(err);
-                debug!(exception.message = %err, "resource not found");
-
-                Ok(None)
-            }
-            Err(err) => Err(Error::Http(RequestError::from(err).logged(Level::DEBUG))),
+            return Ok(None);
         }
+
+        let text = match zeta_http::parse_text(response).await {
+            Ok(text) => text,
+            Err(ApiError::Status { status, .. }) => return Err(Error::Http(status)),
+            Err(ApiError::Request(error)) => return Err(Error::Reqwest(error)),
+            // `parse_text` only returns `Status` or `Request`; `Deserialize` and any future
+            // `ApiError` variant keep their source chain instead of collapsing to
+            // `InvalidResponse` without detail.
+            Err(error) => return Err(Error::UnexpectedResponse(error)),
+        };
+
+        trace!("response is ok, parsing response");
+
+        let item = json::from_str(&text).map_err(on_parse)?;
+
+        Ok(Some(item))
     }
 
     /// Builds an authenticated GET request for `path` on the OAuth API, with the bearer token and
@@ -186,10 +164,11 @@ impl Client {
     ///
     /// Returns an error if the access token cannot be obtained.
     async fn authorized_get(&self, path: &str) -> Result<reqwest::RequestBuilder, Error> {
-        let access_token = self.get_valid_token().await?;
+        let access_token = self.access_token().await?;
 
         Ok(self
-            .http
+            .credentials
+            .client()
             .get(format!("{OAUTH_BASE_URL}{path}"))
             .header(AUTHORIZATION, format!("bearer {access_token}"))
             .header(CONTENT_TYPE, "application/json"))
@@ -339,14 +318,14 @@ impl Client {
 
     /// Follows a shortened link's redirect and classifies its target.
     async fn resolve_short_url(&self, url: &str) -> Result<Link, Error> {
-        let location =
-            redirect_location(self.http.head(url))
-                .await
-                .map_err(|error| match error {
-                    // `zeta_http::send` already logged the failed request inside its span.
-                    RedirectError::Request(error) => Error::Reqwest(error),
-                    other => Error::InvalidRedirect(other),
-                })?;
+        let location = redirect_location(self.credentials.client().head(url))
+            .await
+            .map_err(|error| match error {
+                // `zeta_http::redirect_location` already logged the failed request at warn
+                // level inside its span.
+                RedirectError::Request(error) => Error::Reqwest(error),
+                other => Error::InvalidRedirect(other),
+            })?;
 
         classify_short_link_target(&location)
     }
@@ -856,6 +835,62 @@ mod tests {
 
     /// The public methods reject a crafted segment before any token or HTTP work, so the mapped
     /// error reaches the caller instead of a request to an unintended path.
+    #[tokio::test]
+    async fn send_json_maps_not_found_error_status_and_response_bodies() {
+        let client = Client::try_new("client id", "client secret").expect("the client builds");
+
+        let missing = one_shot_response(
+            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let request = client.credentials.client().get(&missing);
+        assert!(matches!(
+            client
+                .send_json(request, Error::DeserializeSubmission)
+                .await,
+            Ok(None)
+        ));
+
+        let failed = one_shot_response(
+            "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let request = client.credentials.client().get(&failed);
+        match client
+            .send_json(request, Error::DeserializeSubmission)
+            .await
+        {
+            Err(Error::Http(status)) => assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR),
+            other => panic!("expected Http, got {other:?}"),
+        }
+
+        let listing = one_shot_response(
+            "HTTP/1.1 200 OK\r\nContent-Length: 41\r\nConnection: close\r\n\r\n\
+             {\"kind\":\"Listing\",\"data\":{\"children\":[]}}",
+        )
+        .await;
+        let request = client.credentials.client().get(&listing);
+        assert!(matches!(
+            client
+                .send_json(request, Error::DeserializeSubmission)
+                .await,
+            Ok(Some(Item::Listing(_)))
+        ));
+
+        let invalid = one_shot_response(
+            "HTTP/1.1 200 OK\r\nContent-Length: 21\r\nConnection: close\r\n\r\n\
+             <html>not json</html>",
+        )
+        .await;
+        let request = client.credentials.client().get(&invalid);
+        assert!(matches!(
+            client
+                .send_json(request, Error::DeserializeSubmission)
+                .await,
+            Err(Error::DeserializeSubmission(_))
+        ));
+    }
+
     #[tokio::test]
     async fn methods_reject_crafted_segments_before_the_request() {
         let client = Client::try_new("client id", "client secret").expect("the client builds");

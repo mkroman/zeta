@@ -5,7 +5,6 @@
 use scraper::{ElementRef, Html, Selector};
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "log")]
 use tracing::debug;
 
 use crate::Error;
@@ -165,7 +164,6 @@ impl DictionaryDocument {
                 Ok(entry) => entries.push(entry),
                 Err(err) => {
                     // Log the error but continue processing other entries.
-                    #[cfg(feature = "log")]
                     debug!(exception.message = ?err, "failed to parse dictionary entry");
 
                     first_error.get_or_insert(err);

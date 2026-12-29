@@ -28,7 +28,10 @@ pub use context::{Recording, RecordingPlugin, mock_client, publish_recording, te
 #[cfg(feature = "database")]
 pub use database::MIGRATOR;
 #[cfg(feature = "http")]
-pub use http::{api_error, not_found_server, refused_get, timeout_error, wiremock};
+pub use http::{
+    api_error, assert_reply_grade, not_found_server, refused_get, request_error, status_error,
+    timeout_error, wiremock,
+};
 pub use http::{assert_redactions, assert_timeout_redactions, refused_address};
 #[cfg(feature = "spans")]
 pub use spans::{LogBuffer, RecordedSpan, SpanRecorder};

@@ -60,6 +60,20 @@ pub async fn refused_get(query: &str) -> (reqwest::Error, SocketAddr) {
     (error, address)
 }
 
+/// Builds a request that fails before it is sent because the URL is relative.
+///
+/// # Panics
+///
+/// Panics if reqwest accepts the relative URL, which would mean the fixture no longer fails
+/// deterministically.
+#[cfg(feature = "http")]
+fn build_failure() -> reqwest::Error {
+    reqwest::Client::new()
+        .get("not a url")
+        .build()
+        .expect_err("a relative URL cannot be built into a request")
+}
+
 /// Builds a deterministic API failure from a request that never leaves the machine: reqwest
 /// cannot resolve the relative URL, so building the request fails before it is sent.
 ///
@@ -77,14 +91,71 @@ pub fn api_error<E>() -> E
 where
     E: From<zeta_http::ApiError>,
 {
-    let error = reqwest::Client::new()
-        .get("not a url")
-        .build()
-        .expect_err("a relative URL cannot be built into a request");
-
     E::from(zeta_http::ApiError::from(zeta_http::RequestError::from(
-        error,
+        build_failure(),
     )))
+}
+
+/// Builds a deterministic `500 Internal Server Error` API failure whose body must never reach a
+/// reply.
+///
+/// Reply-mapper tests use it to construct any error `E: From<ApiError>` — usually the plugin's
+/// own error — with a response body standing in for an error page that carries internal detail.
+/// The rendering is reply-grade: it names the status, never the body.
+#[cfg(feature = "http")]
+#[must_use]
+pub fn status_error<E>() -> E
+where
+    E: From<zeta_http::ApiError>,
+{
+    E::from(zeta_http::ApiError::Status {
+        status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+        body: "secret body".to_owned(),
+    })
+}
+
+/// Builds the same request-build failure as [`api_error`], converted into an error that wraps
+/// [`zeta_http::RequestError`].
+///
+/// # Panics
+///
+/// Panics if reqwest accepts the relative URL, which would mean the fixture no longer fails
+/// deterministically.
+#[cfg(feature = "http")]
+#[must_use]
+pub fn request_error<E>() -> E
+where
+    E: From<zeta_http::RequestError>,
+{
+    E::from(zeta_http::RequestError::from(build_failure()))
+}
+
+/// Asserts that `error` renders as the reply-grade sentence `expected` and leaks no `hidden`
+/// text.
+///
+/// Reply-grade `Display` names the failure without source text, URLs or response bodies, so
+/// `hidden` is the internal detail that must not appear in `Display`. `Debug` is deliberately
+/// not checked: plugin error enums derive `Debug` and wrap [`zeta_http::ApiError`], whose
+/// derived `Debug` includes the response body. The error must also carry a source so the
+/// operator log can recover the detail through the workspace's `Chain` adapter or
+/// [`source`](std::error::Error::source).
+///
+/// # Panics
+///
+/// Panics if `Display` differs from `expected`, if `Display` contains `hidden`, or if the error
+/// has no source.
+#[cfg(feature = "http")]
+pub fn assert_reply_grade<E: std::error::Error + 'static>(error: &E, expected: &str, hidden: &str) {
+    let display = error.to_string();
+    assert_eq!(display, expected, "the reply-grade display changed");
+    assert!(
+        !display.contains(hidden),
+        "the reply must not carry `{hidden}`: {display}"
+    );
+    assert!(
+        std::error::Error::source(error).is_some(),
+        "the error must keep its source for the operator log: {error:?}"
+    );
 }
 
 /// Sends a GET with a credential-looking query against a wiremock server that answers only
@@ -202,7 +273,43 @@ pub async fn not_found_server() -> wiremock::MockServer {
 
 #[cfg(all(test, feature = "http"))]
 mod tests {
+    use std::error::Error as _;
+    use std::fmt;
+
     use super::*;
+
+    /// A plugin-style error whose `Display` is reply-grade and whose derived `Debug` exposes
+    /// the wrapped source.
+    #[derive(Debug)]
+    struct ReplyError {
+        source: zeta_http::ApiError,
+    }
+
+    impl fmt::Display for ReplyError {
+        fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("the api request failed")
+        }
+    }
+
+    impl std::error::Error for ReplyError {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&self.source)
+        }
+    }
+
+    impl From<zeta_http::ApiError> for ReplyError {
+        fn from(source: zeta_http::ApiError) -> Self {
+            Self { source }
+        }
+    }
+
+    impl From<zeta_http::RequestError> for ReplyError {
+        fn from(source: zeta_http::RequestError) -> Self {
+            Self {
+                source: zeta_http::ApiError::from(source),
+            }
+        }
+    }
 
     #[tokio::test]
     async fn refused_get_fails_to_connect_with_the_query_attached() {
@@ -241,6 +348,47 @@ mod tests {
         assert!(message.starts_with("request error"), "{message}");
         assert!(!message.contains("not a url"), "{message}");
         assert!(!message.contains("secret"), "{message}");
+    }
+
+    #[test]
+    fn status_error_keeps_the_secret_body_out_of_the_display() {
+        let error: zeta_http::ApiError = status_error();
+
+        match &error {
+            zeta_http::ApiError::Status { status, body } => {
+                assert_eq!(*status, reqwest::StatusCode::INTERNAL_SERVER_ERROR);
+                assert_eq!(body, "secret body");
+            }
+            other => panic!("expected a status error, got: {other:?}"),
+        }
+
+        let message = error.to_string();
+        assert!(message.contains("500"), "{message}");
+        assert!(!message.contains("secret body"), "{message}");
+    }
+
+    #[test]
+    fn request_error_is_a_request_failure_without_the_url() {
+        let error: zeta_http::RequestError = request_error();
+        let message = error.to_string();
+
+        assert!(!message.is_empty(), "the fixture error renders a sentence");
+        assert!(!message.contains("not a url"), "{message}");
+        assert!(!error.full().contains("not a url"), "{}", error.full());
+        assert!(!format!("{error:?}").contains("not a url"));
+    }
+
+    #[test]
+    fn assert_reply_grade_accepts_a_reply_grade_error_with_a_source() {
+        let error: ReplyError = status_error();
+        // The derived `Debug` still shows the wrapped status body; only `Display` is reply-grade.
+        assert!(format!("{error:?}").contains("secret body"));
+        assert_reply_grade(&error, "the api request failed", "secret body");
+        assert!(error.source().is_some());
+
+        let error: ReplyError = request_error();
+        assert_reply_grade(&error, "the api request failed", "not a url");
+        assert!(error.source().is_some());
     }
 
     #[tokio::test]

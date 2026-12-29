@@ -58,12 +58,11 @@ pub const BASE_URL: &str = "https://kagi.com";
 /// A realistic browser user agent sent with requests, as Kagi serves an altered experience to
 /// clients it identifies as non-browser.
 ///
-/// Kept in step with the `zeta-http` default so the binary does not present two browser
-/// generations to different services.
-pub const USER_AGENT: &str =
-    "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0";
+/// Shares the `zeta-http` default so the binary does not present two browser generations to
+/// different services.
+pub const USER_AGENT: &str = zeta_http::DEFAULT_USER_AGENT;
 /// The duration before a HTTP request times out.
-pub const HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+pub const HTTP_TIMEOUT: Duration = zeta_http::DEFAULT_TIMEOUT;
 /// The duration of a single session. Once this duration has passed, a new session will be created.
 pub const SESSION_DURATION: Duration = Duration::from_mins(15);
 /// The default `Accept-Language` header sent with requests.

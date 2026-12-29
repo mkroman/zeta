@@ -1,5 +1,7 @@
 //! The OFN history service: recording posted URLs and answering reposts.
 
+use std::fmt;
+
 use sqlx::types::chrono::{DateTime, Utc};
 use tracing::{debug, error};
 use url::Url;
@@ -40,10 +42,17 @@ impl Resource {
 }
 
 /// Records posted URLs in the database and reports their history.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct OfnService {
     /// The repository backing the service.
     repo: OfnRepository,
+}
+
+// Manual implementation: the repository holds the database pool, so the service is opaque.
+impl fmt::Debug for OfnService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("OfnService").finish_non_exhaustive()
+    }
 }
 
 impl OfnService {

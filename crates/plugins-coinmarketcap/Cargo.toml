@@ -19,6 +19,7 @@ rustls = ["coinmarketcap/rustls"]
 clap.workspace = true
 coinmarketcap = { workspace = true }
 humantime-serde.workspace = true
+plugins-shared = { workspace = true }
 serde.workspace = true
 strsim = { workspace = true }
 tokio.workspace = true

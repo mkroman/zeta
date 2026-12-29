@@ -4,10 +4,8 @@
 //! symbol or fuzzy name first. Lookup failures are mapped to reply-grade sentences here, keeping
 //! the client's operator-grade error detail out of the channel.
 
-use tracing::warn;
-
 use zeta_plugin::irc::{self, plain_reply, send_reply, usage_line};
-use zeta_plugin::{Chain, Client, CommandSpec, ZetaError};
+use zeta_plugin::{Client, CommandSpec, ZetaError};
 use zeta_utils::text::TruncatableExt;
 
 use coinmarketcap::Error;
@@ -157,15 +155,23 @@ impl CoinMarketCap {
         Ok(())
     }
 
-    /// Replies with the reply-grade message for a failed coin lookup, logging unexpected
-    /// failures.
+    /// Replies with the reply-grade message for a failed coin lookup, logging expected failures
+    /// at debug and local failures at warn.
     fn reply_error(client: &Client, channel: &str, err: &Error) -> Result<(), ZetaError> {
-        // Unknown coins and unsupported currencies are user errors: they are replied to
-        // verbatim, without logging. Anything else is unexpected and worth a warning; the
-        // operator-grade chain is logged because the client logs the failed request at debug.
-        if !matches!(err, Error::NotFound | Error::InvalidCurrency(_)) {
-            warn!(exception.message = %Chain(err), "coin lookup failed");
-        }
+        // Transport, response, miss, and user-input currency failures are expected; local
+        // construction and configuration failures are unexpected.
+        zeta_plugin::log_lookup_failure!(
+            *err,
+            matches!(
+                err,
+                Error::Request(_)
+                    | Error::Deserialize(_)
+                    | Error::Api(_)
+                    | Error::NotFound
+                    | Error::InvalidCurrency(_)
+            ),
+            "coin lookup failed"
+        );
 
         send_reply(client, channel, plain_reply(reply_message(err)))?;
 

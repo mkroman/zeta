@@ -90,7 +90,7 @@ impl FilterPlugin {
                     "Filter",
                     format_args!(
                         "{} matching your criteria: ",
-                        text::pluralize(filters.len(), "filter")
+                        text::pluralize(u64::try_from(filters.len()).unwrap_or(u64::MAX), "filter")
                     ),
                 ),
                 &filters,
@@ -187,7 +187,7 @@ impl FilterPlugin {
                     "Filter",
                     format_args!(
                         "{} matching the criteria will be deleted: ",
-                        text::pluralize(filters.len(), "filter")
+                        text::pluralize(u64::try_from(filters.len()).unwrap_or(u64::MAX), "filter")
                     ),
                 ),
                 &filters,

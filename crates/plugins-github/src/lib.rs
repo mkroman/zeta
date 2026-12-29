@@ -9,22 +9,22 @@
 //! environment variable — raises the API rate limit. The token is optional: a missing one
 //! does not prevent the plugin from initializing.
 
-use std::fmt::{self, Write};
+use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
 use zeta_http as http;
 use zeta_http::HttpConfig;
-use zeta_http::RequestError;
 use zeta_http::reqwest::{
     self,
     header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderValue},
 };
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, send_lookup_reply};
+use zeta_plugin::irc::{COLOR, RESET, emphasized, labeled_reply, send_lookup_reply};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin, plugin_err};
 use zeta_utils::settings;
+use zeta_utils::text::format_number;
 
 /// Settings for the github plugin, from its `[plugins.github]` configuration section.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -39,29 +39,19 @@ pub struct Settings {
 /// Errors that can occur during GitHub interaction.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    /// Sending the HTTP request failed.
-    #[error("request error: {0}")]
-    Request(#[from] RequestError),
     /// The configured token is not a valid header value.
     #[error("invalid header value: {0}")]
     InvalidToken(#[from] reqwest::header::InvalidHeaderValue),
-    /// The GitHub API returned an error response.
+    /// The HTTP client could not be built, or sending or handling the GitHub request failed.
     #[error("the github request failed")]
     Api(#[from] http::ApiError),
 }
 
 /// Structure representing the GitHub Plugin.
 /// Holds the HTTP client to reuse connection pools.
+#[derive(Debug)]
 pub struct GitHub {
-    client: reqwest::Client,
-}
-
-// Manual implementation: the configured token is a default authorization header on the HTTP
-// client, so the client itself must not be printed.
-impl fmt::Debug for GitHub {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GitHub").finish_non_exhaustive()
-    }
+    client: http::HttpClient,
 }
 
 /// Represents the top-level search response from GitHub API.
@@ -159,12 +149,12 @@ impl GitHub {
             );
         }
 
-        let client = http::builder(config)
-            .default_headers(headers)
-            .build()
-            .map_err(|error| Error::Request(RequestError::from(error)))?;
+        let client = http::try_build(http::builder(config).default_headers(headers))
+            .map_err(|error| Error::Api(error.into()))?;
 
-        Ok(Self { client })
+        Ok(Self {
+            client: client.into(),
+        })
     }
 
     /// Searches for repositories matching `query`.
@@ -187,9 +177,9 @@ impl GitHub {
     fn format_repo_details(item: &RepoItem) -> String {
         let mut line = String::new();
 
-        // Fork icon: "\x0f\u2442\x0310 "
+        // Fork icon: emphasized `\u{2442}` followed by a space.
         if item.fork {
-            let _ = write!(line, "\x0F\u{2442}\x0310 ");
+            let _ = write!(line, "{} ", emphasized('\u{2442}'));
         }
 
         line.push_str(&irc::unstyle_text(&item.full_name));
@@ -198,16 +188,17 @@ impl GitHub {
             let _ = write!(line, " - {}", irc::unstyle_text(desc));
         }
 
-        // " -\x0f <url>"
-        let _ = write!(line, " -\x0F {}", irc::unstyle_text(&item.html_url));
+        // " -<reset> <url>"
+        let _ = write!(line, " -{RESET} {}", irc::unstyle_text(&item.html_url));
 
-        // "\x0310 - Language:\x0f <lang>\x0310 Stars:\x0f <stars>"
+        // "<color> - Language:<emphasized lang> Stars:<reset> <stars>"
         let language = item.language.as_deref().map(irc::unstyle_text);
         let lang = language.as_deref().unwrap_or("?");
         let _ = write!(
             line,
-            "\x0310 - Language:\x0F {}\x0310 Stars:\x0F {}",
-            lang, item.stargazers_count
+            "{COLOR} - Language:{} Stars:{RESET} {}",
+            emphasized(format_args!(" {lang}")),
+            format_number(item.stargazers_count)
         );
 
         labeled_reply("GitHub", &line)

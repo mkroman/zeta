@@ -50,8 +50,11 @@ fn test_plugin() -> CoinMarketCap {
         client: Arc::new(
             CmcClient::try_new_with_options("test-api-key", &ClientOptions::default()).unwrap(),
         ),
-        coins: TtlCache::new_with_value(CoinCache::from(test_coins()), CACHE_TTL),
-        fiat: TtlCache::new(CACHE_TTL),
+        coins: TtlCache::new_with_value(
+            CoinCache::from(test_coins()),
+            Settings::default().cache_ttl,
+        ),
+        fiat: TtlCache::new(Settings::default().cache_ttl),
         default_currency: DEFAULT_CURRENCY.to_string(),
         max_name_typos: 2,
     }
@@ -72,9 +75,6 @@ async fn publishes_its_client_for_other_plugins() {
 
     assert!(ctx.shared().get::<CmcClient>().is_some());
 }
-
-/// The default cache lifetime, as configured in [`Settings::default`].
-const CACHE_TTL: Duration = Duration::from_hours(24);
 
 settings_tests! {
     Settings,
@@ -180,7 +180,7 @@ fn validates_currencies_against_the_fiat_cache() {
             sign: "$".to_string(),
             symbol: "USD".to_string(),
         }]),
-        CACHE_TTL,
+        Settings::default().cache_ttl,
     );
 
     assert!(plugin.is_valid_currency("USD"));

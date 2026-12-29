@@ -177,7 +177,9 @@ impl Context {
     ///
     /// Cloning the returned handle is cheap and shares the same connection pool, so a plugin that
     /// needs the client in helpers can keep its own `reqwest::Client` field initialized with
-    /// `ctx.http().clone()`.
+    /// `ctx.http().clone()`. A plugin that wants `#[derive(Debug)]` with an opaque client can
+    /// store it as a [`zeta_http::HttpClient`] (converted with `.into()`) instead, whose `Debug`
+    /// output never renders the client's headers or configuration.
     ///
     /// # Panics
     ///

@@ -6,16 +6,62 @@
 //! with the span attached. [`client_builder`] carries the policy every API client shares,
 //! [`builder`]/[`build_client`] build the shared client from [`HttpConfig`].
 
+use std::fmt;
+use std::ops::Deref;
 use std::time::Duration;
 
-#[cfg(feature = "http")]
-use tracing::Span;
-use tracing::{Instrument, Level, info_span};
+use tracing::{Instrument, Span, info_span};
 use zeta_url::RedactedUrlRef;
 
 #[cfg(feature = "http")]
 use crate::HttpConfig;
 use crate::{BoxFuture, RequestError};
+
+/// A `Debug`-safe wrapper around the shared `reqwest::Client`.
+///
+/// `reqwest::Client`'s own `Debug` renders its configuration, including the default headers, so
+/// a plugin storing a client with an authorization header would leak the credential through a
+/// derived `Debug`. [`HttpClient`] keeps the client opaque: its `Debug` output names the wrapper
+/// without printing any configuration, while `Deref` reaches the underlying client for requests.
+/// Plugins that store the shared client and want `#[derive(Debug)]` convert it with `.into()`.
+#[derive(Clone)]
+pub struct HttpClient(reqwest::Client);
+
+impl HttpClient {
+    /// Wraps `client`, hiding its configuration from `Debug` output.
+    #[must_use]
+    pub const fn new(client: reqwest::Client) -> Self {
+        Self(client)
+    }
+
+    /// Returns the wrapped `reqwest::Client`.
+    #[must_use]
+    pub fn into_inner(self) -> reqwest::Client {
+        self.0
+    }
+}
+
+impl Deref for HttpClient {
+    type Target = reqwest::Client;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl From<reqwest::Client> for HttpClient {
+    fn from(client: reqwest::Client) -> Self {
+        Self::new(client)
+    }
+}
+
+// Manual implementation: the wrapped client renders its default headers (including credentials),
+// so only the wrapper is named.
+impl fmt::Debug for HttpClient {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("HttpClient").finish_non_exhaustive()
+    }
+}
 
 /// The client span of a response, carried in its extensions so the body read and the parse run
 /// inside the span the request opened.
@@ -30,6 +76,38 @@ use crate::{BoxFuture, RequestError};
 #[derive(Clone, Debug)]
 pub(crate) struct ClientSpan(pub(crate) Span);
 
+/// Opens the `http.client` span for `url` with the OpenTelemetry client attributes.
+///
+/// The request method is recorded when the caller knows it; a response handled without a
+/// request span (see [`crate::response`]) has none. The status is recorded when the response
+/// already exists, which is the fallback case.
+pub(crate) fn client_span(
+    method: Option<&reqwest::Method>,
+    url: &reqwest::Url,
+    status: Option<u16>,
+) -> Span {
+    let span = info_span!(
+        "http.client",
+        otel.kind = "client",
+        http.request.method = tracing::field::Empty,
+        url.full = %RedactedUrlRef::from_url(url),
+        server.address = %url.host_str().unwrap_or_default(),
+        server.port = url.port_or_known_default(),
+        http.response.status_code = tracing::field::Empty,
+        error.type = tracing::field::Empty,
+    );
+
+    if let Some(method) = method {
+        span.record("http.request.method", tracing::field::display(method));
+    }
+
+    if let Some(status) = status {
+        span.record("http.response.status_code", status);
+    }
+
+    span
+}
+
 /// Sends `request` inside an `http.client` span and returns the response.
 ///
 /// The span starts before the request is executed, so it covers name resolution, connect, TLS,
@@ -40,11 +118,12 @@ pub(crate) struct ClientSpan(pub(crate) Span);
 /// exported as `http.client`: the method is an attribute, and a method-only name would hide the
 /// operation the call belongs to; the caller's span in the trace says what is being fetched.
 ///
-/// A failed send is logged once inside the span — with `url.full` (the request URL without its
-/// query, fragment, or userinfo), `error.type`, and the error's full rendering — before the
-/// error comes back as a [`RequestError`]: these APIs carry their key in the query string, and
-/// the error reaches `Display` (and `Debug`) in plugin and dispatcher logs, while a log line
-/// still needs to say which request failed and why.
+/// A failed send is logged once at warn level inside the span — with `url.full` (the request
+/// URL without its query, fragment, or userinfo), `error.type`, and the error's full rendering —
+/// before the error comes back as a [`RequestError`]: these APIs carry their key in the query
+/// string, and the error reaches `Display` (and `Debug`) in plugin and dispatcher logs, while a
+/// log line still needs to say which request failed and why. A transport failure is handled by
+/// the operation that receives the error and is unexpected, so it is a warning.
 ///
 /// # Errors
 ///
@@ -63,20 +142,10 @@ pub fn send(
             Ok(request) => request,
             // A request that cannot be built never reaches the network, so there is nothing for a
             // client span to measure; the log still names the URL when the error carries one.
-            Err(error) => return Err(RequestError::from(error).logged(Level::ERROR)),
+            Err(error) => return Err(RequestError::from(error).logged()),
         };
-        let method = request.method().clone();
 
-        let span = info_span!(
-            "http.client",
-            otel.kind = "client",
-            http.request.method = %method,
-            url.full = %RedactedUrlRef::from_url(request.url()),
-            server.address = %request.url().host_str().unwrap_or_default(),
-            server.port = request.url().port_or_known_default(),
-            http.response.status_code = tracing::field::Empty,
-            error.type = tracing::field::Empty,
-        );
+        let span = client_span(Some(request.method()), request.url(), None);
 
         match client.execute(request).instrument(span.clone()).await {
             Ok(response) => {
@@ -96,7 +165,7 @@ pub fn send(
 
                 // Logged inside the span: the event marks the span as failed and is exported with
                 // its attributes, also when the caller has no enabled span of its own.
-                Err(span.in_scope(|| error.logged(Level::ERROR)))
+                Err(span.in_scope(|| error.logged()))
             }
         }
     })
@@ -135,6 +204,16 @@ pub fn client_builder(timeout: Duration, user_agent: Option<&str>) -> reqwest::C
     builder
 }
 
+/// Builds a client from `builder`, reporting a build failure as a [`RequestError`].
+///
+/// # Errors
+///
+/// Returns the [`RequestError`] wrapping the client build failure, e.g. from the TLS backend.
+#[cfg(any(feature = "request", feature = "http"))]
+pub fn try_build(builder: reqwest::ClientBuilder) -> Result<reqwest::Client, RequestError> {
+    builder.build().map_err(RequestError::from)
+}
+
 /// Returns a default HTTP client configured by [`HttpConfig`].
 ///
 /// # Panics
@@ -143,9 +222,7 @@ pub fn client_builder(timeout: Duration, user_agent: Option<&str>) -> reqwest::C
 #[must_use]
 #[cfg(feature = "http")]
 pub fn build_client(config: &HttpConfig) -> reqwest::Client {
-    builder(config)
-        .build()
-        .expect("could not build http client")
+    try_build(builder(config)).expect("could not build http client")
 }
 
 /// Returns a default HTTP client builder configured by [`HttpConfig`].
@@ -153,4 +230,32 @@ pub fn build_client(config: &HttpConfig) -> reqwest::Client {
 #[cfg(feature = "http")]
 pub fn builder(config: &HttpConfig) -> reqwest::ClientBuilder {
     client_builder(config.timeout, Some(&config.user_agent))
+}
+
+#[cfg(test)]
+mod tests {
+    use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+
+    use super::HttpClient;
+
+    #[test]
+    fn debug_output_does_not_render_the_client_headers() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            AUTHORIZATION,
+            HeaderValue::from_static("Bearer super-secret-token"),
+        );
+
+        let client = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .expect("client builds");
+        let client = HttpClient::new(client);
+
+        let debug = format!("{client:?}");
+
+        assert!(!debug.contains("super-secret-token"), "{debug}");
+        assert!(!debug.contains("authorization"), "{debug}");
+        assert_eq!(debug, "HttpClient { .. }");
+    }
 }

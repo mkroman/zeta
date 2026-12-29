@@ -17,15 +17,15 @@
 /// [`Display`](std::fmt::Display) is the short, classified rendering a channel reply needs
 /// (`could not connect (api.example.com)`), while [`RequestError::full`] is what a log line
 /// gets: error kind, source chain and redacted URL — [`RequestError::logged`] reports the
-/// failed request once, at the caller's level. [`std::error::Error::source`] reports no
-/// source — the chain is already rendered by `full()`, and returning it would print it twice.
+/// failed request once, at warn level. [`std::error::Error::source`] reports no source — the
+/// chain is already rendered by `full()`, and returning it would print it twice.
 #[cfg(any(feature = "request", feature = "http", feature = "emulated"))]
 mod request {
     use std::error::Error as StdError;
     use std::fmt;
     use std::fmt::Write as _;
-    use tracing::Level;
     use zeta_url::RedactedUrl;
+    use zeta_utils::error::append_source_chain;
 
     /// Renders the message a log line gets: `kind`, its source chain and its redacted URL.
     ///
@@ -45,14 +45,8 @@ mod request {
             cause = cause.and_then(|link| link.source());
         }
 
-        while let Some(link) = cause {
-            let text = link.to_string();
-
-            if !text.is_empty() && !message.ends_with(&text) {
-                let _ = write!(message, ": {text}");
-            }
-
-            cause = link.source();
+        if let Some(cause) = cause {
+            append_source_chain(&mut message, cause);
         }
 
         if let Some(url) = url {
@@ -124,41 +118,14 @@ mod request {
         }
     }
 
-    /// Logs a failed request at `level`; a tracing callsite needs a constant level, so the
-    /// dynamic one is mapped to the matching macro.
-    fn log_failure(level: Level, url: &RedactedUrl, error_type: &'static str, message: &str) {
-        match level {
-            Level::ERROR => tracing::error!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::WARN => tracing::warn!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::INFO => tracing::info!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            Level::DEBUG => tracing::debug!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-            _ => tracing::trace!(
-                url.full = %url,
-                error.type = error_type,
-                exception.message = message,
-                "request failed"
-            ),
-        }
+    /// Logs a failed request at warn level.
+    fn log_failure(url: &RedactedUrl, error_type: &'static str, message: &str) {
+        tracing::warn!(
+            url.full = %url,
+            error.type = error_type,
+            exception.message = message,
+            "request failed"
+        );
     }
 
     /// A transport error whose URL has been redacted and whose message is rendered once.
@@ -283,16 +250,16 @@ mod request {
             self.request
         }
 
-        /// Logs the failed request once, at `level`, when the error names its URL, and returns
-        /// it.
+        /// Logs the failed request once at warn level, when the error names its URL, and
+        /// returns it.
         ///
         /// The event carries `url.full` (redacted), `error.type` and `exception.message`, so a
         /// caller that only reports the short [`Display`](std::fmt::Display) rendering still
         /// leaves one line naming the request that failed.
         #[must_use]
-        pub fn logged(self, level: Level) -> Self {
+        pub fn logged(self) -> Self {
             if let Some(url) = self.url() {
-                log_failure(level, url, self.error_type(), self.full());
+                log_failure(url, self.error_type(), self.full());
             }
 
             self

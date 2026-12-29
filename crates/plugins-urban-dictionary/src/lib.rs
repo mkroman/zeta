@@ -5,17 +5,16 @@
 //! definition and example text is truncated to `max_definition_length` characters (default
 //! 400) with an ellipsis suffix; an empty query replies with usage.
 
-use std::fmt::{self, Write};
+use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tracing::debug;
 
 use zeta_http as http;
-use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, labeled_reply_prefix, send_lookup_reply};
-use zeta_plugin::{Chain, Client, CommandEvent, Context, ZetaError, plugin};
+use zeta_plugin::irc::{RESET, emphasized, labeled_reply, labeled_reply_prefix, send_lookup_reply};
+use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
 use zeta_utils::text::TruncatableExt;
 
 /// The endpoint definitions are looked up against.
@@ -39,18 +38,10 @@ impl Default for Settings {
 }
 
 /// Urban Dictionary plugin.
+#[derive(Debug)]
 pub struct UrbanDictionary {
-    client: reqwest::Client,
+    client: http::HttpClient,
     settings: Settings,
-}
-
-// Manual implementation: the HTTP client is opaque; the settings carry no secrets.
-impl fmt::Debug for UrbanDictionary {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("UrbanDictionary")
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Errors that can occur during execution.
@@ -100,10 +91,8 @@ impl UrbanDictionary {
     // The `Plugin` trait requires the constructor to return `Result`, even when initialization
     // cannot fail.
     fn new(ctx: &Context, settings: &Settings) -> Result<Self, ZetaError> {
-        let client = ctx.http().clone();
-
         Ok(Self {
-            client,
+            client: ctx.http().clone().into(),
             settings: settings.clone(),
         })
     }
@@ -133,7 +122,7 @@ impl UrbanDictionary {
             },
             |error| {
                 // `zeta-http` already logs a failed request; only the lookup context is missing.
-                debug!(exception.message = %Chain(&error), "urban dictionary lookup failed");
+                zeta_plugin::log_lookup_failure!(error, true, "urban dictionary lookup failed");
 
                 labeled_reply("Urban Dictionary", lookup_reply(&error))
             },
@@ -160,9 +149,13 @@ fn format_definition(definition: &Definition, max_length: usize) -> String {
     let example = example.truncate_with_suffix(max_length, "…");
 
     let mut message = labeled_reply_prefix("Urban Dictionary");
-    let _ = write!(message, "Term:\x0f {word}\x0310");
-    let _ = write!(message, " Definition:\x0f {definition_text}\x0310");
-    let _ = write!(message, " Example:\x0f {example}");
+    let _ = write!(message, "Term:{}", emphasized(format_args!(" {word}")));
+    let _ = write!(
+        message,
+        " Definition:{}",
+        emphasized(format_args!(" {definition_text}"))
+    );
+    let _ = write!(message, " Example:{RESET} {example}");
 
     message
 }

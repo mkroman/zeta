@@ -14,14 +14,13 @@
 //! skipped at startup.
 
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
 use zeta_http as http;
 use zeta_http::oauth::Credentials;
 use zeta_http::reqwest;
 use zeta_plugin::irc;
-use zeta_plugin::irc::{IrcError, labeled_reply, plain_reply, send_reply};
-use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin, resolve_secret};
+use zeta_plugin::irc::{IrcError, emphasized, labeled_reply, plain_reply, send_reply};
+use zeta_plugin::{Client, Context, UrlEvent, ZetaError, plugin, resolve_secret};
 use zeta_utils::text::{format_number, pluralize_noun};
 
 mod urls;
@@ -143,28 +142,45 @@ impl Twitch {
                         let view_noun = pluralize_noun(clip.view_count, "view");
 
                         format!(
-                            "“\x0f{title}\x0310” is a clip of\x0f {broadcaster}\x0310 clipped by\x0f {creator}\x0310 with\x0f {views}\x0310 {view_noun}"
+                            "“{}” is a clip of{} clipped by{} with{} {view_noun}",
+                            emphasized(&title),
+                            emphasized(format_args!(" {broadcaster}")),
+                            emphasized(format_args!(" {creator}")),
+                            emphasized(format_args!(" {views}")),
                         )
                     })
                     .await
                 }
                 UrlKind::Video(id) => {
-                    self.handle_first("videos", &[("id", &id)], channel, client, |video: &Video| {
-                        let title = irc::unstyle_text(&video.title);
-                        let user = irc::unstyle_text(&video.user_name);
-                        let views = format_number(video.view_count);
-                        let view_noun = pluralize_noun(video.view_count, "view");
+                    self.handle_first(
+                        "videos",
+                        &[("id", &id)],
+                        channel,
+                        client,
+                        |video: &Video| {
+                            let title = irc::unstyle_text(&video.title);
+                            let user = irc::unstyle_text(&video.user_name);
+                            let views = format_number(video.view_count);
+                            let view_noun = pluralize_noun(video.view_count, "view");
 
-                        format!(
-                            "“\x0f{title}\x0310” is a video by\x0f {user}\x0310 with\x0f {views}\x0310 {view_noun}"
-                        )
-                    })
+                            format!(
+                                "“{}” is a video by{} with{} {view_noun}",
+                                emphasized(&title),
+                                emphasized(format_args!(" {user}")),
+                                emphasized(format_args!(" {views}")),
+                            )
+                        },
+                    )
                     .await
                 }
             };
 
-            if let Err(e) = result {
-                warn!(exception.message = %Chain(&e), "twitch plugin error");
+            if let Err(error) = result {
+                zeta_plugin::log_lookup_failure!(
+                    error,
+                    matches!(error, Error::Api(_)),
+                    "twitch plugin error"
+                );
             }
         }
 
@@ -229,7 +245,10 @@ impl Twitch {
                 labeled_reply(
                     "Twitch",
                     format_args!(
-                        "{user_login}:\x0f {title}\x0310 - Game:\x0f {game_name}\x0310 Viewers:\x0f {viewers}\x0310"
+                        "{user_login}:{} - Game:{} Viewers:{}",
+                        emphasized(format_args!(" {title}")),
+                        emphasized(format_args!(" {game_name}")),
+                        emphasized(format_args!(" {viewers}")),
                     ),
                 ),
             )?;
@@ -274,17 +293,9 @@ mod tests {
 
     #[test]
     fn api_failures_display_a_reply_grade_sentence() {
-        let error = Error::Api(http::ApiError::Status {
-            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
-            body: "secret body".to_owned(),
-        });
+        let error = zeta_test_support::status_error::<Error>();
 
-        assert_eq!(error.to_string(), "the twitch request failed");
-        assert!(!error.to_string().contains("secret body"));
-        assert!(
-            std::error::Error::source(&error).is_some(),
-            "the api failure stays in the source chain"
-        );
+        zeta_test_support::assert_reply_grade(&error, "the twitch request failed", "secret body");
     }
 
     settings_tests! {

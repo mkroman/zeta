@@ -24,7 +24,9 @@ use zeta_http::reqwest::{
     StatusCode,
     header::{CONTENT_TYPE, REFERER},
 };
-use zeta_plugin::irc::{labeled_reply, plain_reply, send_lookup_reply, unstyle_text};
+use zeta_plugin::irc::{
+    RESET, emphasized, labeled_reply, plain_reply, send_lookup_reply, unstyle_text,
+};
 use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin};
 use zeta_utils::duration::{self, HOURS_AND_MINUTES};
 
@@ -257,7 +259,11 @@ impl HowLongToBeat {
                     .first()
                     .map_or_else(|| plain_reply("No results found"), format_game)
             },
-            plain_reply,
+            |error| {
+                zeta_plugin::log_lookup_failure!(error, true, "hltb lookup failed");
+
+                plain_reply(error)
+            },
         )
         .await?;
 
@@ -345,7 +351,10 @@ fn format_game(game: &Game) -> String {
     labeled_reply(
         "HLTB",
         format_args!(
-            "(\x0f{name}\x0310): Main Story: \x0f{main}\x0310 | Main + Extra: \x0f{main_extra}\x0310 | Completionist: \x0f{completionist}"
+            "({}): Main Story: {} | Main + Extra: {} | Completionist: {RESET}{completionist}",
+            emphasized(&name),
+            emphasized(&main),
+            emphasized(&main_extra),
         ),
     )
 }
@@ -427,6 +436,36 @@ mod tests {
         for (case, seconds, expected) in cases {
             assert_eq!(format_seconds(seconds), expected, "{case}");
         }
+    }
+
+    #[test]
+    fn formats_the_game_reply_with_exact_formatting() {
+        use zeta_plugin::irc::{BOLD, COLOR, REPLY_MARKER};
+
+        let game = Game {
+            game_name: "Outer Wilds".to_owned(),
+            comp_main: 22 * 3600 + 30 * 60,
+            comp_plus: 30 * 3600,
+            comp_100: 45 * 3600 + 15 * 60,
+        };
+
+        let reply = format_game(&game);
+
+        assert_eq!(
+            reply,
+            format!(
+                "{REPLY_MARKER}{RESET}{BOLD} HLTB:{BOLD}{COLOR} ({RESET}Outer Wilds{COLOR}): \
+                 Main Story: {RESET}22 hours and 30 minutes{COLOR} | \
+                 Main + Extra: {RESET}30 hours{COLOR} | \
+                 Completionist: {RESET}45 hours and 15 minutes"
+            )
+        );
+        // The completionist reset is open-ended: the reply must not end with a color code.
+        assert!(
+            reply.ends_with("Completionist: \x0f45 hours and 15 minutes"),
+            "{reply:?}"
+        );
+        assert!(!reply.ends_with("\x0310"), "{reply:?}");
     }
 
     /// Live smoke test against HowLongToBeat's search API, to catch contract drift the payload

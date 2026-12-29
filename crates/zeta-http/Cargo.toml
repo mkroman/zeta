@@ -21,13 +21,13 @@ http = [
     "dep:zeta-utils",
 ]
 # The transport-error wrapper alone (used by the mirror crate without the HTTP stack).
-request = ["dep:reqwest"]
+request = ["dep:reqwest", "dep:zeta-utils"]
 # Internal plumbing for the browser-emulated stack: redaction of an `http::Uri`.
 uri = ["dep:http"]
 # Browser-emulated HTTP client for anti-bot-protected sites, built on wreq.
-emulated = ["dep:thiserror", "dep:wreq", "dep:wreq-util", "uri"]
+emulated = ["dep:thiserror", "dep:wreq", "dep:wreq-util", "dep:zeta-utils", "uri"]
 # OAuth2 client-credentials token caching.
-oauth = ["http", "dep:zeta-cache"]
+oauth = ["http", "dep:secrecy", "dep:zeta-cache"]
 rustls = ["reqwest?/rustls"]
 
 # The `prefix-symbols` feature is only supported on non-Apple targets: btls-sys
@@ -46,6 +46,7 @@ wreq-util = { workspace = true, optional = true }
 http = { workspace = true, optional = true }
 humantime-serde.workspace = true
 reqwest = { workspace = true, features = ["json", "cookies", "form", "query", "gzip", "brotli", "deflate", "zstd"], optional = true }
+secrecy = { workspace = true, optional = true }
 serde.workspace = true
 serde_json = { workspace = true, optional = true }
 serde_path_to_error = { workspace = true, optional = true }

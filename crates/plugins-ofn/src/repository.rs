@@ -92,7 +92,7 @@ impl OfnRepository {
     pub(crate) async fn insert_url(&self, record: &InsertUrlRecord) -> Result<(), Error> {
         trace!("inserting url record into database");
 
-        sqlx::query(
+        let query = sqlx::query(
             r"INSERT INTO url_records (
                 scheme,
                 host,
@@ -112,15 +112,15 @@ impl OfnRepository {
         .bind(record.port)
         .bind(&record.path)
         .bind(&record.query)
-        .bind(&record.fragment)
-        .bind(&record.attribution.nickname)
-        .bind(&record.attribution.username)
-        .bind(&record.attribution.hostname)
-        .bind(&record.attribution.channel)
-        .bind(&record.network_id)
-        .fetch_one(&self.db)
-        .await
-        .map_err(Error::insert)?;
+        .bind(&record.fragment);
+
+        record
+            .attribution
+            .bind_query(query)
+            .bind(&record.network_id)
+            .fetch_one(&self.db)
+            .await
+            .map_err(Error::insert)?;
 
         Ok(())
     }
@@ -140,7 +140,7 @@ impl OfnRepository {
             "inserting youtube video record into database"
         );
 
-        sqlx::query(
+        let query = sqlx::query(
             r"INSERT INTO youtube_video_urls (
                 video_id,
                 nickname,
@@ -150,15 +150,15 @@ impl OfnRepository {
                 network_id
             ) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         )
-        .bind(&record.video_id)
-        .bind(&record.attribution.nickname)
-        .bind(&record.attribution.username)
-        .bind(&record.attribution.hostname)
-        .bind(&record.attribution.channel)
-        .bind(&record.network_id)
-        .fetch_one(&self.db)
-        .await
-        .map_err(Error::insert)?;
+        .bind(&record.video_id);
+
+        record
+            .attribution
+            .bind_query(query)
+            .bind(&record.network_id)
+            .fetch_one(&self.db)
+            .await
+            .map_err(Error::insert)?;
 
         Ok(())
     }

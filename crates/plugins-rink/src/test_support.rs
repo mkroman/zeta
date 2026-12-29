@@ -139,68 +139,66 @@ pub(crate) const TEST_LISTINGS_DATA: &str = r#"{
     }
 }"#;
 
-/// Builds a plugin with a bundled-only context, with currency fetching enabled and pointed
-/// at `url` when given.
-pub(crate) fn test_plugin(url: Option<String>) -> Rink {
+/// Builds and spawns a plugin with a bundled-only context, the given HTTP client, and the
+/// currency dataset fetched from `currency_url`.
+fn build_plugin(client: Option<zeta_http::reqwest::Client>, currency_url: String) -> Rink {
     let mut rink = Rink {
         engine: Some(build_context(None, None).unwrap()),
         actor: None,
         currency: Arc::new(TtlCache::new(Duration::from_mins(10))),
         refresh_task: None,
-        client: Some(zeta_http::build_client(&HttpConfig::default())),
+        client,
         cmc: None,
-        currency_url: url.unwrap_or_else(|| currency::CURRENCY_URL.to_string()),
+        currency_url,
         crypto_enabled: true,
     };
 
     rink.spawn_actor();
 
     rink
+}
+
+/// Builds a plugin with a bundled-only context, with currency fetching enabled and pointed
+/// at `url` when given.
+pub(crate) fn test_plugin(url: Option<String>) -> Rink {
+    build_plugin(
+        Some(zeta_http::build_client(&HttpConfig::default())),
+        url.unwrap_or_else(|| currency::CURRENCY_URL.to_string()),
+    )
 }
 
 /// Builds a plugin with currency fetching disabled.
 pub(crate) fn offline_plugin() -> Rink {
-    let mut rink = Rink {
-        engine: Some(build_context(None, None).unwrap()),
-        actor: None,
-        currency: Arc::new(TtlCache::new(Duration::from_mins(10))),
-        refresh_task: None,
-        client: None,
-        cmc: None,
-        currency_url: currency::CURRENCY_URL.to_string(),
-        crypto_enabled: true,
-    };
-
-    rink.spawn_actor();
-
-    rink
+    build_plugin(None, currency::CURRENCY_URL.to_string())
 }
 
-/// Starts a wiremock server serving `TEST_CURRENCY_DATA` at the currency path.
-pub(crate) async fn currency_server(status: u16) -> MockServer {
+/// Starts a wiremock server serving `body` at `route` with `status`.
+async fn mock_json_server(route: &str, body: &str, status: u16) -> MockServer {
     let server = MockServer::start().await;
 
     Mock::given(method("GET"))
-        .and(path("/data/currency.json"))
-        .respond_with(ResponseTemplate::new(status).set_body_string(TEST_CURRENCY_DATA))
+        .and(path(route))
+        .respond_with(ResponseTemplate::new(status).set_body_string(body))
         .mount(&server)
         .await;
 
     server
+}
+
+/// Starts a wiremock server serving `TEST_CURRENCY_DATA` at the currency path.
+pub(crate) async fn currency_server(status: u16) -> MockServer {
+    mock_json_server("/data/currency.json", TEST_CURRENCY_DATA, status).await
 }
 
 /// Starts a wiremock server serving `TEST_LISTINGS_DATA` at the CoinMarketCap listings
 /// path.
 pub(crate) async fn listings_server(status: u16) -> MockServer {
-    let server = MockServer::start().await;
-
-    Mock::given(method("GET"))
-        .and(path("/v3/cryptocurrency/listings/latest"))
-        .respond_with(ResponseTemplate::new(status).set_body_string(TEST_LISTINGS_DATA))
-        .mount(&server)
-        .await;
-
-    server
+    mock_json_server(
+        "/v3/cryptocurrency/listings/latest",
+        TEST_LISTINGS_DATA,
+        status,
+    )
+    .await
 }
 
 /// Builds a plugin whose CoinMarketCap client issues requests against the returned

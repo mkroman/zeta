@@ -2,7 +2,6 @@
 
 use std::time::Duration;
 
-use clap::CommandFactory;
 use zeta_plugin::irc::{COLOR, RESET};
 use zeta_test_support::settings_tests;
 
@@ -13,9 +12,7 @@ use crate::args::Opts;
 
 #[test]
 fn cli_definition_is_valid() {
-    // clap reports contradictory definitions through asserts; evaluating them here turns a
-    // bad definition into a test failure instead of a panic in debug builds.
-    Opts::command().debug_assert();
+    zeta_test_support::assert_cli_valid!(Opts);
 }
 
 settings_tests! {
@@ -51,16 +48,6 @@ fn joins_with_a_final_and() {
     );
 }
 
-/// Returns a request failure with a reply-grade `Display`.
-fn request_error() -> Error {
-    let error = zeta_http::reqwest::Client::new()
-        .get("not a url")
-        .build()
-        .expect_err("a relative URL cannot be built into a request");
-
-    Error::Request(zeta_http::RequestError::from(error))
-}
-
 #[test]
 fn resolve_reply_uses_the_domain_text() {
     assert_eq!(
@@ -75,7 +62,7 @@ fn resolve_reply_uses_the_domain_text() {
 
 #[test]
 fn resolve_reply_surfaces_a_reply_grade_request_error() {
-    let error = request_error();
+    let error = zeta_test_support::request_error::<Error>();
 
     assert_eq!(resolve_reply(&error), error.to_string());
 }

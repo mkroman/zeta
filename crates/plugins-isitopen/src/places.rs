@@ -34,6 +34,13 @@ struct PlaceDetailsResponse {
     status: String,
 }
 
+/// Logs a non-`OK` Places API status with `context` and returns [`Error::Places`].
+fn status_error(status: &str, context: &'static str) -> Error {
+    warn!(places.status = %status, "{}", context);
+
+    Error::Places
+}
+
 impl IsItOpen {
     /// Performs a two-step search: first finding the Place ID, then fetching details.
     pub(super) async fn find_place(&self, query: &str) -> Result<PlaceDetails, Error> {
@@ -45,12 +52,10 @@ impl IsItOpen {
             http::get_json(self.client.get(TEXTSEARCH_URL).query(&params)).await?;
 
         if search_res.status != "OK" && search_res.status != "ZERO_RESULTS" {
-            warn!(
-                places.status = %search_res.status,
-                "the place search returned an error status"
-            );
-
-            return Err(Error::Places);
+            return Err(status_error(
+                &search_res.status,
+                "the place search returned an error status",
+            ));
         }
 
         let place_id = search_res
@@ -68,12 +73,10 @@ impl IsItOpen {
             http::get_json(self.client.get(DETAILS_URL).query(&details_params)).await?;
 
         if details_res.status != "OK" {
-            warn!(
-                places.status = %details_res.status,
-                "the place details returned an error status"
-            );
-
-            return Err(Error::Places);
+            return Err(status_error(
+                &details_res.status,
+                "the place details returned an error status",
+            ));
         }
 
         // Google's place name is third-party text: strip formatting and line breaks once here

@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use zeta_plugin::irc;
-use zeta_plugin::irc::{labeled_reply, plain_reply};
+use zeta_plugin::irc::{COLOR, RESET, emphasized, labeled_reply, plain_reply};
 use zeta_utils::duration;
 use zeta_utils::text;
 
@@ -66,8 +66,8 @@ impl YouTube {
 fn format_view_count(view_count: Option<u64>) -> String {
     view_count.map_or_else(String::new, |count| {
         format!(
-            "\x0310 with\x0f {}\x0310 {}",
-            text::format_number(count),
+            "{COLOR} with{} {}",
+            emphasized(format_args!(" {}", text::format_number(count))),
             text::pluralize_noun(count, "view"),
         )
     })
@@ -154,17 +154,20 @@ pub(crate) fn format_video_message(video: &Video, category: &str) -> String {
             .and_then(|viewers| viewers.parse::<u64>().ok())
         {
             return plain_reply(format_args!(
-                "“\x0f{title}\x0310” is {article}\x0f {category}\x0310 live stream by\x0f \
-                 {channel_name}\x0310 with\x0f {}\x0310 {}",
-                text::format_number(viewers),
+                "“{}” is {article}{} live stream by{} with{} {}",
+                emphasized(&title),
+                emphasized(format_args!(" {category}")),
+                emphasized(format_args!(" {channel_name}")),
+                emphasized(format_args!(" {}", text::format_number(viewers))),
                 text::pluralize_noun(viewers, "viewer"),
             ));
         }
 
         let views = format_view_count(view_count);
         return plain_reply(format_args!(
-            "“\x0f{title}\x0310” is {article}\x0f {category}\x0310 live stream by\x0f \
-             {channel_name}{views}",
+            "“{}” is {article}{} live stream by{RESET} {channel_name}{views}",
+            emphasized(&title),
+            emphasized(format_args!(" {category}")),
         ));
     }
 
@@ -181,7 +184,8 @@ pub(crate) fn format_video_message(video: &Video, category: &str) -> String {
     let views = format_view_count(view_count);
 
     plain_reply(format_args!(
-        "“\x0f{title}\x0310” is {article}\x0f {duration}\x0310 video by\x0f \
-         {channel_name}{views}",
+        "“{}” is {article}{} video by{RESET} {channel_name}{views}",
+        emphasized(&title),
+        emphasized(format_args!(" {duration}")),
     ))
 }

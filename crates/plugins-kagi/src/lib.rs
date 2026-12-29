@@ -13,12 +13,9 @@
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use tracing::warn;
 
 use zeta_plugin::irc::{labeled_reply, plain_reply, send_lookup_reply, unstyle_text};
-use zeta_plugin::{
-    Chain, Client, CommandEvent, Context, ZetaError, plugin, plugin_err, resolve_secret,
-};
+use zeta_plugin::{Client, CommandEvent, Context, ZetaError, plugin, plugin_err, resolve_secret};
 
 /// Settings for the kagi plugin, from its `[plugins.kagi]` configuration section.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -95,7 +92,19 @@ impl Kagi {
                 )
             },
             |err| {
-                warn!(exception.message = %Chain(&err), "kagi search failed");
+                zeta_plugin::log_lookup_failure!(
+                    err,
+                    matches!(
+                        &err,
+                        kagi::Error::StreamRequest(_)
+                            | kagi::Error::StreamStatus(_)
+                            | kagi::Error::StreamRequestBody(_)
+                            | kagi::Error::RequestNonce(_)
+                            | kagi::Error::ReadNonce(_)
+                            | kagi::Error::RequestSession(_)
+                    ),
+                    "kagi search failed"
+                );
                 plain_reply(err)
             },
         )
@@ -133,7 +142,19 @@ impl Kagi {
                 )
             },
             |err| {
-                warn!(exception.message = %Chain(&err), "kagi image search failed");
+                zeta_plugin::log_lookup_failure!(
+                    err,
+                    matches!(
+                        &err,
+                        kagi::Error::StreamRequest(_)
+                            | kagi::Error::StreamStatus(_)
+                            | kagi::Error::StreamRequestBody(_)
+                            | kagi::Error::RequestNonce(_)
+                            | kagi::Error::ReadNonce(_)
+                            | kagi::Error::RequestSession(_)
+                    ),
+                    "kagi image search failed"
+                );
                 plain_reply(err)
             },
         )

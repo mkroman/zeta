@@ -11,16 +11,13 @@
 mod oembed;
 mod urls;
 
-use std::fmt;
-
 use serde::{Deserialize, Serialize};
 use tracing::{debug, warn};
 use url::Url;
 
 use zeta_http as http;
-use zeta_http::reqwest;
-use zeta_http::{RedirectError, RequestError};
-use zeta_mirror::{MediaId, MirrorHandle};
+use zeta_http::RedirectError;
+use zeta_mirror::MirrorHandle;
 use zeta_plugin::irc;
 use zeta_plugin::irc::{COLOR, RESET, plain_reply, send_reply};
 use zeta_plugin::{Chain, Client, Context, UrlEvent, ZetaError, plugin};
@@ -60,34 +57,22 @@ impl Default for Settings {
 }
 
 /// The TikTok plugin: summarizes and mirrors TikTok video links.
+#[derive(Debug)]
 pub struct Tiktok {
-    client: reqwest::Client,
+    client: http::HttpClient,
     mirror: Option<MirrorHandle>,
     settings: Settings,
-}
-
-// Manual implementation: the HTTP client is opaque; the mirror is shown through its redacted
-// handle and the settings carry no secrets.
-impl fmt::Debug for Tiktok {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Tiktok")
-            .field("mirror", &self.mirror)
-            .field("settings", &self.settings)
-            .finish_non_exhaustive()
-    }
 }
 
 /// Errors that can occur while summarizing or mirroring TikTok videos.
 #[derive(thiserror::Error, Debug)]
 pub enum Error {
-    /// Sending the HTTP request failed.
-    #[error("request error: {0}")]
-    Request(#[from] RequestError),
     /// A shortened link did not redirect to a valid TikTok URL.
     #[error("shortened link did not redirect to a valid url")]
     InvalidRedirect,
-    /// TikTok's oEmbed API returned an error response.
-    #[error("oembed error: {0}")]
+    /// A TikTok request failed: either the short-link redirect request or the oEmbed request
+    /// could not be sent, or TikTok's oEmbed API returned an error response.
+    #[error("tiktok request error: {0}")]
     OEmbed(#[from] oembed::Error),
 }
 
@@ -101,7 +86,7 @@ impl Tiktok {
         };
 
         Ok(Self {
-            client: ctx.http().clone(),
+            client: ctx.http().clone().into(),
             mirror,
             settings: settings.clone(),
         })
@@ -179,16 +164,10 @@ impl Tiktok {
             return Ok(());
         };
 
-        let Ok(id) = MediaId::parse(video_id) else {
-            warn!(media.id = %video_id, "ignoring mirror request with an unsafe id");
-
-            return Ok(());
-        };
-
         plugins_shared::mirror::ensure_mirrored_if_configured(
             Some(mirror),
             &url,
-            &id,
+            video_id,
             channel,
             client,
         )
@@ -203,7 +182,7 @@ impl Tiktok {
         let url = http::redirect_location(self.client.get(short_url(id)))
             .await
             .map_err(|error| match error {
-                RedirectError::Request(error) => Error::Request(error),
+                RedirectError::Request(error) => Error::OEmbed(error.into()),
                 _ => Error::InvalidRedirect,
             })?;
 
