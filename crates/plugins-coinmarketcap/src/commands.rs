@@ -67,16 +67,13 @@ impl CoinMarketCap {
         channel: &str,
         args: &str,
     ) -> Result<(), ZetaError> {
-        let opts = match CC.parse_shell::<CoinOpts>(args) {
-            Ok(opts) if !opts.coin.trim().is_empty() => opts,
-            _ => {
-                send_reply(
-                    client,
-                    channel,
-                    plain_reply(usage_line(CC.trigger(), CC_USAGE_HINT)),
-                )?;
-                return Ok(());
-            }
+        let Ok(opts) = CC.parse_shell::<CoinOpts>(args) else {
+            send_reply(
+                client,
+                channel,
+                plain_reply(usage_line(CC.trigger(), CC_USAGE_HINT)),
+            )?;
+            return Ok(());
         };
 
         self.ensure_coins_cached().await;

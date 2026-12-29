@@ -316,9 +316,18 @@ fn parses_command_options() {
     assert_eq!(opts.coin, "bitcoin");
     assert_eq!(opts.currency.as_deref(), Some("eur"));
 
-    // `.cc` requires a coin.
+    // A non-blank coin keeps its surrounding whitespace.
+    let opts: CoinOpts = CC.parse_shell("\" btc \"").unwrap();
+    assert_eq!(opts.coin, " btc ");
+
+    // `.cc` requires a coin, and a quoted whitespace-only coin is rejected by the parser.
     assert!(matches!(
         CC.parse_shell::<CoinOpts>(""),
         Err(ArgsError::Usage(_))
     ));
+    let err = CC.parse_shell::<CoinOpts>("\"   \"").unwrap_err();
+    assert!(
+        matches!(&err, ArgsError::Usage(message) if message.contains("the coin must not be empty")),
+        "{err:?}"
+    );
 }
