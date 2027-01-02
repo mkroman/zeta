@@ -117,9 +117,9 @@ jobs:
           toolchain: stable
           targets: ${{ matrix.target }}
       - name: Set up mise
-        uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
-          version: "2026.12.9"
+          version: "2026.12.23"
           install_args: "github:rust-secure-code/cargo-auditable"
           # Release artifacts must not consume a cache other jobs can write.
           cache: false

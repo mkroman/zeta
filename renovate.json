@@ -5,7 +5,7 @@
     "config:best-practices"
   ],
   "constraints": {
-    "mise": "v2026.12.9"
+    "mise": "v2026.12.23"
   },
   "lockFileMaintenance": {
     "enabled": false
